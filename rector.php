@@ -12,8 +12,6 @@ return RectorConfig::configure()
     ])
     ->withSkip([
         __DIR__ . '/tests/TestApplication',
-        // Private static helpers are intentional.
-        Rector\CodeQuality\Rector\ClassMethod\LocallyCalledStaticMethodToNonStaticRector::class,
     ])
     // PHP 8.2 is the lowest supported version, so no newer syntax is introduced.
     ->withPhpSets(php82: true)

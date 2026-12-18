@@ -50,7 +50,7 @@
         "phpstan/phpstan-symfony": "^2.1",
         "phpstan/phpstan-webmozart-assert": "^2.0",
         "phpunit/phpunit": "^11.5 || ^12.5 || ^13.4",
-        "rector/rector": "^2.8",
+        "rector/rector": "^2.9.6",
         "shipmonk/composer-dependency-analyser": "^1.8",
         "sylius-labs/coding-standard": "^4.4",
         "sylius/test-application": "^2.2.0@alpha || ^2.3.0@alpha",

@@ -76,7 +76,7 @@ final class TpayGatewayConfigurationTypeTest extends TestCase
      * @param array<string, string> $data
      * @param array<string, string>|null $stored
      *
-     * @return FormInterface<array<string, mixed>|null>
+     * @return FormInterface<array<string, mixed>>|FormInterface<array<string, mixed>|null>
      */
     private function submit(array $data, ?array $stored = null): FormInterface
     {
