@@ -341,6 +341,11 @@ pod blokadą płatności, a plugin pomija wywołanie, gdy zwrot z Syliusa jest j
 a zapisem do bazy może jednak zostawić zwrot, o którym Sylius nie wie; kolejna próba zwrotu odczyta go z Tpay jako zwrot
 zrobiony poza Syliusem.
 
+Jeśli notyfikacja Tpay zmieniła stan płatności po jej wczytaniu (np. pełny zwrot zlecony w panelu Tpay), stan zapisany
+przez notyfikację zostaje: zwrot albo kończy się bez wywołania Tpay, bo notyfikacja już zapisała zwrot, albo kończy się
+wyjątkiem `Doctrine\ORM\OptimisticLockException` (HTTP 409 w API, strona błędu w panelu administracyjnym) bez zapisu
+czegokolwiek; odśwież stronę i sprawdź płatność ponownie.
+
 ### Anulowanie
 
 Gdy płatność Tpay zostanie anulowana w Syliusie (np. przy anulowaniu zamówienia), plugin anuluje każdą oczekującą
@@ -348,6 +353,14 @@ transakcję Tpay tej płatności (`POST /transactions/{transactionId}/cancel`). 
 już opłacona (HTTP 409), payment request anulowania kończy się błędem, a plugin loguje błąd; późniejsza notyfikacja
 jest zapisywana jako ostrzeżenie i płatność nie jest kończona. Sylius nie ponawia nieudanego anulowania automatycznie,
 także gdy Tpay był niedostępny (timeout, HTTP 5xx); sprawdź transakcję w panelu Tpay.
+
+Jeśli notyfikacja Tpay zmieniła stan płatności po jej wczytaniu (np. opłacona transakcja), anulowanie kończy się
+wyjątkiem `Doctrine\ORM\OptimisticLockException` (HTTP 409 w API, strona błędu w panelu administracyjnym) i nic nie
+zostaje zapisane, więc np. opłacona płatność nie zostaje nadpisana jako anulowana; odśwież stronę i zdecyduj ponownie
+(np. zwróć płatność). Komenda `sylius:cancel-unpaid-orders` przerywa się na tym wyjątku; część zamówień bieżącej paczki
+anulowanych przed nim może być już zapisana, pozostałe (w tym zamówienie z konfliktem) nie, a następne uruchomienie
+je dokończy. Przed tym uruchomieniem chroni zamówienie dopiero opłacona płatność: w przeciwnym razie zamówienie
+zostaje w `awaiting_payment`, więc następne uruchomienie je anuluje.
 
 ### Zwroty zrobione w panelu Tpay
 

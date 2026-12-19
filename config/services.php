@@ -214,6 +214,7 @@ return static function (ContainerConfigurator $container): void {
                 service('sylius.repository.payment_request'),
                 service('sylius.announcer.payment_request'),
                 $action,
+                service('doctrine.orm.entity_manager'),
             ])
             ->tag('kernel.event_listener', ['event' => 'workflow.sylius_payment.completed.' . $transition]);
     }

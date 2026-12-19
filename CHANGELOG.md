@@ -35,7 +35,8 @@ deprecated code is removed in 2.0.
 - A Tpay transaction paid after the Sylius payment was already completed by another transaction, failed or cancelled
   is logged as `critical` instead of `error`. The warning names in the payment details are unchanged.
 - New optional last constructor arguments: `PaymentStateApplier` (`CredentialsResolverInterface`,
-  `PaymentRequestRepositoryInterface`), `NotifyPaymentRequestHandler` and `StatusPaymentRequestHandler` (`PaymentRequestRepositoryInterface`).
+  `PaymentRequestRepositoryInterface`), `NotifyPaymentRequestHandler` and `StatusPaymentRequestHandler` (`PaymentRequestRepositoryInterface`),
+  `PaymentTransitionListener` (`EntityManagerInterface`; without it the stored payment state is not checked).
 - Conflicts with `api-platform/symfony` 5.1+. With API Platform 5.1.0 (released 2026-12-19) and Sylius 2.3.5, the
   `ApiPlatform\Metadata\UriVariablesFromIriInterface` alias points to the Sylius `IriConverter`, which does not
   implement that interface, so the service container is invalid (`lint:container` fails). The conflict will be removed
@@ -53,6 +54,14 @@ deprecated code is removed in 2.0.
   instead of reusing the dead payment page.
 - A canceled Tpay transaction no longer fails a payment that was switched to another payment method (outside Tpay
   or another Tpay method, also when the customer later switched back) once its capture request was cancelled.
+- Cancelling a Tpay payment in Sylius while a Tpay notification changes the same payment no longer overwrites the
+  state written by the notification (e.g. a paid payment saved as `cancelled`, with no Tpay transaction cancelled and
+  no warning). The transition fails with `Doctrine\ORM\OptimisticLockException` (HTTP 409 in the API) and nothing is
+  saved. `sylius:cancel-unpaid-orders` stops on this exception; some orders of its batch cancelled before the conflict
+  may already be saved, the others (including the conflicting order) are not, and the next run finishes them. Only
+  a paid payment protects the order from that run: otherwise the order stays in `awaiting_payment`, so the next run
+  cancels it. A refund in Sylius racing the `CHARGEBACK` notification of a full refund made in the Tpay panel may now
+  fail the same way (HTTP 409) instead of completing without calling Tpay; the payment stays `refunded` either way.
 
 ### Removed
 
