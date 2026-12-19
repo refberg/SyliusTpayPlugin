@@ -32,6 +32,20 @@ final class PaymentDetailsTest extends TestCase
         self::assertSame(['T2', 'T1'], $details->getOpenTransactionIds());
     }
 
+    public function test_transaction_keeps_the_code_of_the_method_that_created_it(): void
+    {
+        $payment = Payments::payment();
+        $payment->setDetails(['refberg_tpay' => ['transactions' => ['NOT_STRING' => ['method_code' => 7]]]]);
+        $details = PaymentDetails::of($payment);
+        $details->addTransaction('WITH_CODE', 'TR-1', 'ext-1', '1010', 1500, 'PLN', 'TPAY');
+        $details->addTransaction('WITHOUT_CODE', 'TR-2', 'ext-2', '1010', 1500, 'PLN');
+
+        self::assertSame('TPAY', $details->getTransactionMethodCode('WITH_CODE'));
+        self::assertNull($details->getTransactionMethodCode('WITHOUT_CODE'));
+        self::assertNull($details->getTransactionMethodCode('NOT_STRING'));
+        self::assertNull($details->getTransactionMethodCode('UNKNOWN'));
+    }
+
     public function test_transaction_status_never_goes_back(): void
     {
         $details = PaymentDetails::of(Payments::payment());

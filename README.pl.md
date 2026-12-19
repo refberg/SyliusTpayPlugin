@@ -288,18 +288,25 @@ pozostaje powiązana z płatnością. Można ją opłacić tylko wtedy, gdy nie 
 lokalnie statusu `pending` (więc plugin nie prosił Tpay o anulowanie) albo Tpay jej nie anulował. Płatność kończy jej notyfikacja albo sprawdzenie statusu
 (powrót klienta z Tpay albo payment request `status` przez API), gdy API Tpay potwierdzi zapłatę; plugin przywraca
 metodę płatności Tpay, która została opłacona, zapisuje ostrzeżenie `paid_with_previous_payment_method` i loguje
-ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Tpay.
+ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Tpay. Sprawdzenie statusu odczytuje każdą
+transakcję Tpay z danymi dostępowymi metody Tpay, która ją utworzyła (zapisywanej w szczegółach płatności).
+Transakcje utworzone, zanim plugin zaczął zapisywać tę metodę, i transakcje, których metodę usunięto, są odczytywane
+z metodą payment requestu. Transakcja, której metoda nie jest już skonfigurowaną metodą Tpay (niepełne ustawienia
+albo inna bramka), jest pomijana z ostrzeżeniem w logu, a pozostałe transakcje są sprawdzane dalej.
 
 Płatność anulowana w Syliusie, zanim stara transakcja Tpay zostanie opłacona, ma nadal nową metodę, więc anulowanie może
 nie dotrzeć do tej transakcji:
 
-- Inna metoda Tpay: anulowanie jest wysyłane z danymi nowej metody. Dla transakcji innego sprzedawcy Tpay powinien
-  odmówić; payment request kończy się wtedy błędem, a plugin loguje błąd.
+- Inna metoda Tpay: każda transakcja Tpay jest anulowana z danymi dostępowymi metody Tpay, która ją utworzyła.
+  Transakcje utworzone, zanim plugin zaczął zapisywać tę metodę, i transakcje, których metodę usunięto, są anulowane
+  z danymi nowej metody; dla transakcji innego sprzedawcy Tpay powinien odmówić. Gdy Tpay odmówi albo metoda, która
+  utworzyła transakcję, nie jest już skonfigurowaną metodą Tpay (niepełne ustawienia albo inna bramka), ta transakcja
+  nie jest anulowana, a plugin loguje błąd; pozostałe transakcje są anulowane, a payment request kończy się błędem.
 - Metoda spoza Tpay: anulowanie nie trafia do Tpay. Stara transakcja dalej oczekuje, chyba że została anulowana
   przy zmianie metody (patrz wyżej); jeśli klient ją opłaci,
   płatność pozostaje anulowana i dostaje ostrzeżenie `payment_completed_after_failure`.
 
-W obu przypadkach zwróć albo anuluj transakcję w panelu Tpay.
+Gdy anulowanie nie dotrze do transakcji, zwróć albo anuluj ją w panelu Tpay.
 
 ### Notyfikacje
 
@@ -341,6 +348,11 @@ pod blokadą płatności, a plugin pomija wywołanie, gdy zwrot z Syliusa jest j
 a zapisem do bazy może jednak zostawić zwrot, o którym Sylius nie wie; kolejna próba zwrotu odczyta go z Tpay jako zwrot
 zrobiony poza Syliusem.
 
+Jeśli notyfikacja Tpay zmieniła stan płatności po jej wczytaniu (np. pełny zwrot zlecony w panelu Tpay), stan zapisany
+przez notyfikację zostaje: zwrot albo kończy się bez wywołania Tpay, bo notyfikacja już zapisała zwrot, albo kończy się
+wyjątkiem `Doctrine\ORM\OptimisticLockException` (HTTP 409 w API, strona błędu w panelu administracyjnym) bez zapisu
+czegokolwiek; odśwież stronę i sprawdź płatność ponownie.
+
 ### Anulowanie
 
 Gdy płatność Tpay zostanie anulowana w Syliusie (np. przy anulowaniu zamówienia), plugin anuluje każdą oczekującą
@@ -348,6 +360,14 @@ transakcję Tpay tej płatności (`POST /transactions/{transactionId}/cancel`). 
 już opłacona (HTTP 409), payment request anulowania kończy się błędem, a plugin loguje błąd; późniejsza notyfikacja
 jest zapisywana jako ostrzeżenie i płatność nie jest kończona. Sylius nie ponawia nieudanego anulowania automatycznie,
 także gdy Tpay był niedostępny (timeout, HTTP 5xx); sprawdź transakcję w panelu Tpay.
+
+Jeśli notyfikacja Tpay zmieniła stan płatności po jej wczytaniu (np. opłacona transakcja), anulowanie kończy się
+wyjątkiem `Doctrine\ORM\OptimisticLockException` (HTTP 409 w API, strona błędu w panelu administracyjnym) i nic nie
+zostaje zapisane, więc np. opłacona płatność nie zostaje nadpisana jako anulowana; odśwież stronę i zdecyduj ponownie
+(np. zwróć płatność). Komenda `sylius:cancel-unpaid-orders` przerywa się na tym wyjątku; część zamówień bieżącej paczki
+anulowanych przed nim może być już zapisana, pozostałe (w tym zamówienie z konfliktem) nie, a następne uruchomienie
+je dokończy. Przed tym uruchomieniem chroni zamówienie dopiero opłacona płatność: w przeciwnym razie zamówienie
+zostaje w `awaiting_payment`, więc następne uruchomienie je anuluje.
 
 ### Zwroty zrobione w panelu Tpay
 

@@ -287,18 +287,26 @@ not `pending` locally at the switch (so the plugin did not ask Tpay to cancel it
 or by a status check (the customer's return from Tpay or the `status` payment request through the API) once
 the Tpay API confirms the transaction is paid; the plugin sets the payment method back to the Tpay method that was paid,
 records the `paid_with_previous_payment_method` warning and logs a warning. Refunds of that payment from Sylius
-therefore reach Tpay.
+therefore reach Tpay. The status check reads each Tpay transaction with the credentials of the Tpay method that
+created it (stored in the payment details). Transactions created before the plugin stored that method and transactions
+whose method was deleted are read with the method of the payment request. A transaction whose method is no longer
+a configured Tpay method (incomplete settings or another gateway) is skipped with a warning in the log, and the other
+transactions are still checked.
 
 A payment cancelled in Sylius before the old Tpay transaction is paid still has the new method, so the cancellation may not
 reach that transaction:
 
-- Another Tpay method: the cancellation is sent with the new method's credentials. For a transaction of another
-  merchant Tpay is expected to refuse it; the payment request then fails and an error is logged.
+- Another Tpay method: each Tpay transaction is cancelled with the credentials of the Tpay method that created it.
+  Transactions created before the plugin stored that method and transactions whose method was deleted are cancelled
+  with the new method's credentials; for a transaction of another merchant Tpay is expected to refuse it. When Tpay
+  refuses it or the method that created the transaction is no longer a configured Tpay method (incomplete settings or
+  another gateway), that transaction is not cancelled and an error is logged, the other transactions are still
+  cancelled, and the payment request fails.
 - A method outside Tpay: the cancellation is not sent to Tpay. The old transaction stays pending unless it was cancelled
   at the method switch (see above); if the customer pays it,
   the payment stays cancelled and gets the `payment_completed_after_failure` warning.
 
-In both cases refund or cancel the transaction in the Tpay panel.
+When the cancellation does not reach the transaction, refund or cancel it in the Tpay panel.
 
 ### Notifications
 
@@ -341,6 +349,11 @@ under the payment lock, and the plugin skips the call when a refund from Sylius 
 the Tpay response and the database commit could still leave a refund that Sylius does not know about; the next
 refund attempt reads it from Tpay as a refund made outside Sylius.
 
+If a Tpay notification changed the payment state after the payment was loaded (for example a full refund made in
+the Tpay panel), the state written by the notification is kept: the refund either completes without calling Tpay,
+because the notification already recorded the refund, or fails with `Doctrine\ORM\OptimisticLockException` (HTTP 409
+in the API, an error page in the admin panel) without saving anything; reload the page and check the payment again.
+
 ### Cancellation
 
 When a Tpay payment is cancelled in Sylius (for example when the order is cancelled), the plugin cancels every
@@ -348,6 +361,14 @@ pending Tpay transaction of that payment (`POST /transactions/{transactionId}/ca
 the transaction was already paid (HTTP 409), the cancel payment request is marked as failed and an error is logged;
 the later notification is recorded as a warning and the payment is not completed. Sylius does not retry a failed
 cancel request automatically, also when Tpay was unavailable (timeout, HTTP 5xx); check the transaction in the Tpay panel.
+
+If a Tpay notification changed the payment state after the payment was loaded (for example a paid transaction),
+the cancellation fails with `Doctrine\ORM\OptimisticLockException` (HTTP 409 in the API, an error page in the admin
+panel) and nothing is saved, so for example a paid payment is not overwritten as cancelled; reload the page and decide
+again (for example refund the payment). The `sylius:cancel-unpaid-orders` command stops on this exception; some orders
+of the current batch cancelled before it may already be saved, the others (including the conflicting order) are not,
+and the next run finishes them. Only a paid payment protects the order from that run: otherwise the order stays
+in `awaiting_payment`, so the next run cancels it.
 
 ### Refunds made in the Tpay panel
 

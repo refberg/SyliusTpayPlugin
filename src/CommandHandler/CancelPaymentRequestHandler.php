@@ -17,7 +17,9 @@ use Refberg\SyliusTpayPlugin\Payment\PaymentLockerInterface;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Bundle\PaymentBundle\Provider\PaymentRequestProviderInterface;
 use Sylius\Component\Payment\Model\PaymentInterface;
+use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
+use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use function implode;
 use function sprintf;
 
@@ -32,6 +34,9 @@ final readonly class CancelPaymentRequestHandler
 {
     use PaymentRequestHandlerTrait;
 
+    /**
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
+     */
     public function __construct(
         private PaymentRequestProviderInterface $paymentRequestProvider,
         private CredentialsResolverInterface $credentialsResolver,
@@ -39,6 +44,7 @@ final readonly class CancelPaymentRequestHandler
         private PaymentLockerInterface $paymentLocker,
         private StateMachineInterface $stateMachine,
         private LoggerInterface $logger = new NullLogger(),
+        private ?PaymentMethodRepositoryInterface $paymentMethodRepository = null,
     ) {
     }
 
@@ -51,8 +57,10 @@ final readonly class CancelPaymentRequestHandler
 
         $payment = self::corePayment($paymentRequest);
 
+        $method = $paymentRequest->getMethod();
+
         try {
-            $credentials = $this->credentialsResolver->resolve($paymentRequest->getMethod());
+            $credentials = $this->credentialsResolver->resolve($method);
         } catch (InvalidConfigurationException $exception) {
             $this->failRequest($paymentRequest, $exception->getMessage());
 
@@ -72,10 +80,12 @@ final readonly class CancelPaymentRequestHandler
         $errors = [];
         foreach ($details->getOpenTransactionIds() as $transactionId) {
             try {
-                $this->client->cancelTransaction($credentials, $transactionId);
+                $transactionMethod = $this->transactionMethod($this->paymentMethodRepository, $details, $transactionId, $method);
+                $transactionCredentials = $transactionMethod === $method ? $credentials : $this->credentialsResolver->resolve($transactionMethod);
+                $this->client->cancelTransaction($transactionCredentials, $transactionId);
                 $details->recordTransactionStatus($transactionId, TpayTransaction::STATUS_CANCELED);
                 $canceled[] = $transactionId;
-            } catch (TpayException $exception) {
+            } catch (TpayException|InvalidConfigurationException $exception) {
                 $errors[] = $exception->getMessage();
                 $this->logger->error('Could not cancel Tpay transaction; check it in the Tpay panel.', [
                     'payment_id' => $payment->getId(),

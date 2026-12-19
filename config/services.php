@@ -173,6 +173,7 @@ return static function (ContainerConfigurator $container): void {
                 service('sylius_abstraction.state_machine'),
                 service('logger')->ignoreOnInvalid(),
                 ...(in_array($handlerClass, $closingCaptureRequests, true) ? [service('sylius.repository.payment_request')] : []),
+                ...(in_array($handlerClass, [StatusPaymentRequestHandler::class, CancelPaymentRequestHandler::class], true) ? [service('sylius.repository.payment_method')] : []),
             ])
             ->tag('messenger.message_handler', ['bus' => 'sylius.payment_request.command_bus'])
             ->tag('monolog.logger', ['channel' => 'tpay']);
@@ -214,6 +215,7 @@ return static function (ContainerConfigurator $container): void {
                 service('sylius.repository.payment_request'),
                 service('sylius.announcer.payment_request'),
                 $action,
+                service('doctrine.orm.entity_manager'),
             ])
             ->tag('kernel.event_listener', ['event' => 'workflow.sylius_payment.completed.' . $transition]);
     }
