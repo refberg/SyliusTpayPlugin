@@ -16,7 +16,9 @@ use Refberg\SyliusTpayPlugin\Payment\PaymentStateApplierInterface;
 use Refberg\SyliusTpayPlugin\Payment\PaymentSynchronizerInterface;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Bundle\PaymentBundle\Provider\PaymentRequestProviderInterface;
+use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
+use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
 use function array_slice;
 
@@ -35,6 +37,7 @@ final readonly class StatusPaymentRequestHandler
 
     /**
      * @param PaymentRequestRepositoryInterface<PaymentRequestInterface>|null $paymentRequestRepository
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
      */
     public function __construct(
         private PaymentRequestProviderInterface $paymentRequestProvider,
@@ -44,6 +47,7 @@ final readonly class StatusPaymentRequestHandler
         private StateMachineInterface $stateMachine,
         private LoggerInterface $logger = new NullLogger(),
         private ?PaymentRequestRepositoryInterface $paymentRequestRepository = null,
+        private ?PaymentMethodRepositoryInterface $paymentMethodRepository = null,
     ) {
     }
 
@@ -59,8 +63,21 @@ final readonly class StatusPaymentRequestHandler
 
             $details = PaymentDetails::of($payment);
             foreach (array_slice($details->getOpenTransactionIds(), 0, self::MAX_CHECKED_TRANSACTIONS) as $transactionId) {
-                if (PaymentStateApplierInterface::RESULT_COMPLETED === $this->synchronizer->synchronize($payment, $transactionId, $credentials)) {
-                    $this->restorePaidMethod($payment, $method, $transactionId);
+                $transactionMethod = $this->transactionMethod($this->paymentMethodRepository, $details, $transactionId, $method);
+
+                try {
+                    $transactionCredentials = $transactionMethod === $method ? $credentials : $this->credentialsResolver->resolve($transactionMethod);
+                } catch (InvalidConfigurationException $exception) {
+                    $this->logger->warning('Skipped Tpay transaction status check: the payment method that created the transaction is not usable.', [
+                        'payment_id' => $payment->getId(),
+                        'tpay_transaction_id' => $transactionId,
+                        'reason' => $exception->getMessage(),
+                    ]);
+
+                    continue;
+                }
+                if (PaymentStateApplierInterface::RESULT_COMPLETED === $this->synchronizer->synchronize($payment, $transactionId, $transactionCredentials)) {
+                    $this->restorePaidMethod($payment, $transactionMethod, $transactionId);
                 }
             }
             $this->closeCaptureRequests($this->paymentRequestRepository, $payment);

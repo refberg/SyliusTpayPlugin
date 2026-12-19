@@ -49,6 +49,7 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
 
         self::assertSame('new', $this->reloadPayment($payment)->getState());
         self::assertSame($transactionId, $this->details($payment)->getCurrentTransactionId());
+        self::assertSame(self::METHOD_CODE, $this->details($payment)->getTransactionMethodCode($transactionId));
     }
 
     public function test_opening_the_pay_page_again_reuses_the_tpay_transaction(): void
@@ -474,6 +475,31 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
         self::assertSame(self::METHOD_CODE, $payment->getMethod()?->getCode());
         self::assertSame('canceled', PaymentDetails::of($payment)->getTransactionStatus($transactionId));
         self::assertCount(1, $this->tpay->transactionIds());
+    }
+
+    #[TestWith([FakeTpay::MERCHANT_ID, FakeTpay::SECURITY_CODE])]
+    #[TestWith(['2020', 'other-security-code'])]
+    public function test_returning_from_the_transaction_of_another_tpay_method_checks_the_old_transaction_with_the_method_that_created_it(string $merchantId, string $securityCode): void
+    {
+        $payment = $this->createPlacedOrder();
+        $this->payInShop();
+        $firstTransactionId = $this->tpay->lastTransactionId();
+        $this->tpay->setTransactionStatus($firstTransactionId, 'correct');
+
+        $payment = $this->reloadPayment($payment);
+        $payment->setMethod($this->createTpayMethod('TPAY2', ['merchant_id' => $merchantId, 'security_code' => $securityCode]));
+        $this->em()->flush();
+        $this->payInShop();
+        $secondTransactionId = $this->tpay->lastTransactionId();
+        self::assertNotSame($firstTransactionId, $secondTransactionId);
+
+        $this->client->request('GET', $this->returnUrl($secondTransactionId));
+        self::assertTrue($this->client->getResponse()->isRedirect());
+
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame(self::METHOD_CODE, $payment->getMethod()?->getCode());
+        self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'transaction_id' => $firstTransactionId]], PaymentDetails::of($payment)->warnings());
     }
 
     public function test_notification_for_another_tpay_method_never_pays_the_payment(): void

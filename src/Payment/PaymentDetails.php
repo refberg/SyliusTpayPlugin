@@ -17,7 +17,8 @@ use function is_string;
  * Typed access to the Tpay data stored in Payment::$details[TpayGateway::DETAILS_KEY].
  *
  * Shape:
- *   transactions:             map transactionId => {title, ext_order_id, merchant_id, status, amount, currency}
+ *   transactions:             map transactionId => {title, ext_order_id, merchant_id, status, amount, currency, method_code}
+ *                             (method_code: payment method that created the Tpay transaction; missing in older transactions)
  *   current_transaction_id:   Tpay transaction created most recently for this payment
  *   completed_transaction_id: Tpay transaction that completed this payment
  *   refunds:                  map key => {refund_id, status, amount, currency, external}
@@ -69,7 +70,7 @@ final class PaymentDetails
         $this->payment->setDetails($details);
     }
 
-    public function addTransaction(string $transactionId, string $title, string $extOrderId, string $merchantId, int $amount, string $currency): void
+    public function addTransaction(string $transactionId, string $title, string $extOrderId, string $merchantId, int $amount, string $currency, ?string $methodCode = null): void
     {
         $transactions = $this->transactions();
         $transactions[$transactionId] = [
@@ -80,6 +81,9 @@ final class PaymentDetails
             'amount' => $amount,
             'currency' => $currency,
         ];
+        if (null !== $methodCode) {
+            $transactions[$transactionId]['method_code'] = $methodCode;
+        }
         $this->data['transactions'] = $transactions;
         $this->data['current_transaction_id'] = $transactionId;
     }
@@ -119,6 +123,11 @@ final class PaymentDetails
     public function getMerchantId(string $transactionId): ?string
     {
         return self::stringValue($this->transactions()[$transactionId]['merchant_id'] ?? null);
+    }
+
+    public function getTransactionMethodCode(string $transactionId): ?string
+    {
+        return self::stringValue($this->transactions()[$transactionId]['method_code'] ?? null);
     }
 
     public function getTransactionStatus(string $transactionId): ?string

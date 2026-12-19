@@ -287,18 +287,26 @@ not `pending` locally at the switch (so the plugin did not ask Tpay to cancel it
 or by a status check (the customer's return from Tpay or the `status` payment request through the API) once
 the Tpay API confirms the transaction is paid; the plugin sets the payment method back to the Tpay method that was paid,
 records the `paid_with_previous_payment_method` warning and logs a warning. Refunds of that payment from Sylius
-therefore reach Tpay.
+therefore reach Tpay. The status check reads each Tpay transaction with the credentials of the Tpay method that
+created it (stored in the payment details). Transactions created before the plugin stored that method and transactions
+whose method was deleted are read with the method of the payment request. A transaction whose method is no longer
+a configured Tpay method (incomplete settings or another gateway) is skipped with a warning in the log, and the other
+transactions are still checked.
 
 A payment cancelled in Sylius before the old Tpay transaction is paid still has the new method, so the cancellation may not
 reach that transaction:
 
-- Another Tpay method: the cancellation is sent with the new method's credentials. For a transaction of another
-  merchant Tpay is expected to refuse it; the payment request then fails and an error is logged.
+- Another Tpay method: each Tpay transaction is cancelled with the credentials of the Tpay method that created it.
+  Transactions created before the plugin stored that method and transactions whose method was deleted are cancelled
+  with the new method's credentials; for a transaction of another merchant Tpay is expected to refuse it. When Tpay
+  refuses it or the method that created the transaction is no longer a configured Tpay method (incomplete settings or
+  another gateway), that transaction is not cancelled and an error is logged, the other transactions are still
+  cancelled, and the payment request fails.
 - A method outside Tpay: the cancellation is not sent to Tpay. The old transaction stays pending unless it was cancelled
   at the method switch (see above); if the customer pays it,
   the payment stays cancelled and gets the `payment_completed_after_failure` warning.
 
-In both cases refund or cancel the transaction in the Tpay panel.
+When the cancellation does not reach the transaction, refund or cancel it in the Tpay panel.
 
 ### Notifications
 

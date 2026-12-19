@@ -288,18 +288,25 @@ pozostaje powiązana z płatnością. Można ją opłacić tylko wtedy, gdy nie 
 lokalnie statusu `pending` (więc plugin nie prosił Tpay o anulowanie) albo Tpay jej nie anulował. Płatność kończy jej notyfikacja albo sprawdzenie statusu
 (powrót klienta z Tpay albo payment request `status` przez API), gdy API Tpay potwierdzi zapłatę; plugin przywraca
 metodę płatności Tpay, która została opłacona, zapisuje ostrzeżenie `paid_with_previous_payment_method` i loguje
-ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Tpay.
+ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Tpay. Sprawdzenie statusu odczytuje każdą
+transakcję Tpay z danymi dostępowymi metody Tpay, która ją utworzyła (zapisywanej w szczegółach płatności).
+Transakcje utworzone, zanim plugin zaczął zapisywać tę metodę, i transakcje, których metodę usunięto, są odczytywane
+z metodą payment requestu. Transakcja, której metoda nie jest już skonfigurowaną metodą Tpay (niepełne ustawienia
+albo inna bramka), jest pomijana z ostrzeżeniem w logu, a pozostałe transakcje są sprawdzane dalej.
 
 Płatność anulowana w Syliusie, zanim stara transakcja Tpay zostanie opłacona, ma nadal nową metodę, więc anulowanie może
 nie dotrzeć do tej transakcji:
 
-- Inna metoda Tpay: anulowanie jest wysyłane z danymi nowej metody. Dla transakcji innego sprzedawcy Tpay powinien
-  odmówić; payment request kończy się wtedy błędem, a plugin loguje błąd.
+- Inna metoda Tpay: każda transakcja Tpay jest anulowana z danymi dostępowymi metody Tpay, która ją utworzyła.
+  Transakcje utworzone, zanim plugin zaczął zapisywać tę metodę, i transakcje, których metodę usunięto, są anulowane
+  z danymi nowej metody; dla transakcji innego sprzedawcy Tpay powinien odmówić. Gdy Tpay odmówi albo metoda, która
+  utworzyła transakcję, nie jest już skonfigurowaną metodą Tpay (niepełne ustawienia albo inna bramka), ta transakcja
+  nie jest anulowana, a plugin loguje błąd; pozostałe transakcje są anulowane, a payment request kończy się błędem.
 - Metoda spoza Tpay: anulowanie nie trafia do Tpay. Stara transakcja dalej oczekuje, chyba że została anulowana
   przy zmianie metody (patrz wyżej); jeśli klient ją opłaci,
   płatność pozostaje anulowana i dostaje ostrzeżenie `payment_completed_after_failure`.
 
-W obu przypadkach zwróć albo anuluj transakcję w panelu Tpay.
+Gdy anulowanie nie dotrze do transakcji, zwróć albo anuluj ją w panelu Tpay.
 
 ### Notyfikacje
 
