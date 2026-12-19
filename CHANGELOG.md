@@ -36,6 +36,10 @@ deprecated code is removed in 2.0.
   is logged as `critical` instead of `error`. The warning names in the payment details are unchanged.
 - New optional last constructor arguments: `PaymentStateApplier` (`CredentialsResolverInterface`,
   `PaymentRequestRepositoryInterface`), `NotifyPaymentRequestHandler` and `StatusPaymentRequestHandler` (`PaymentRequestRepositoryInterface`).
+- Conflicts with `api-platform/symfony` 5.1+. With API Platform 5.1.0 (released 2026-12-19) and Sylius 2.3.5, the
+  `ApiPlatform\Metadata\UriVariablesFromIriInterface` alias points to the Sylius `IriConverter`, which does not
+  implement that interface, so the service container is invalid (`lint:container` fails). The conflict will be removed
+  once Sylius ships a fix.
 
 ### Deprecated
 
