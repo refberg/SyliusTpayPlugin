@@ -69,14 +69,19 @@ final class ApiPaymentFlowTest extends IntegrationTestCase
     public function test_refund_action_is_not_available_to_shop_api_clients(): void
     {
         $payment = $this->createPlacedOrder();
+        $this->postPaymentRequest(['paymentId' => $payment->getId(), 'paymentMethodCode' => self::METHOD_CODE, 'payload' => ['continue_url' => 'https://app.example/payment/return']]);
+        $this->tpay->setTransactionStatus($this->tpay->lastTransactionId(), 'correct');
+        $this->postPaymentRequest(['paymentId' => $payment->getId(), 'paymentMethodCode' => self::METHOD_CODE, 'action' => 'status']);
+        self::assertSame('completed', $this->reloadPayment($payment)->getState());
 
-        $this->postPaymentRequest([
+        $refund = $this->postPaymentRequest([
             'paymentId' => $payment->getId(),
             'paymentMethodCode' => self::METHOD_CODE,
             'action' => 'refund',
         ]);
 
         self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode());
+        self::assertSame('The "refund" action is not allowed from the shop.', self::at($refund, 'detail'));
         self::assertSame([], $this->tpay->requests(null, '#/refunds#'));
     }
 }
