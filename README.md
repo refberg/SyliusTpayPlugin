@@ -44,7 +44,9 @@ recurring payments, marketplace, partial refunds started from Sylius.
 
 API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,
-so the plugin declares a `conflict` with `api-platform/symfony` 5.1+.
+and with Sylius 2.3.6 the same happens when `api-platform/metadata` 5.1 is installed with `api-platform/symfony` 5.0.
+The plugin therefore declares a `conflict` with `api-platform/metadata` 5.1+, which every API Platform 5.1 component
+requires.
 
 PHP extensions: `openssl` (notification signatures), `json`, `mbstring`.
 
