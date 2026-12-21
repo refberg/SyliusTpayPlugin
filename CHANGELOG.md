@@ -6,6 +6,8 @@ deprecated code is removed in 2.0.
 
 ## Unreleased
 
+## 0.9.1 (2026-12-21)
+
 ### Changed
 
 - Requires `sylius/sylius` 2.2.12+ or 2.3.2+ (0.9.0 required 2.2.15+ or 2.3.5+). Use the latest 2.2.x or 2.3.x release:
