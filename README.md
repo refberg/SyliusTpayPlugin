@@ -404,13 +404,13 @@ notification. The payment stays `completed`, because Sylius has no state for a p
 ## Assumptions not confirmed on the Tpay sandbox
 
 These points come from the Tpay documentation and the official PHP SDK. They are covered by tests against
-`tests/Support/FakeTpay.php`, which implements them as described. The rows marked "Confirmed 2026-11-08" were checked
-on the Tpay sandbox (`tests/Sandbox` and notifications through a public URL) on earlier code (commit `727da40`).
-Since then the plugin has changed how it checks the transaction status, cancels transactions, handles notifications,
-sets the payment state and saves cancellations and refunds started in Sylius. Nothing has been confirmed on the current code: on 2026-12-21 the Tpay sandbox API
-(`openapi.sandbox.tpay.com`) refused every request with HTTP 403 (Cloudflare block). Check them before going live:
-`tests/Sandbox` covers only some rows, the others need notifications sent to a public URL and the manual scenarios
-from [Tests against the Tpay sandbox](#tests-against-the-tpay-sandbox).
+`tests/Support/FakeTpay.php`, which implements them as described. The rows marked "Confirmed 2026-11-08" were checked on
+the Tpay sandbox (`tests/Sandbox` and notifications through a public URL) on earlier code (commit `727da40`). Since then
+the plugin has changed how it checks the transaction status, cancels transactions, handles notifications, sets the
+payment state and saves cancellations and refunds started in Sylius. Nothing has been confirmed on the current code: on
+2026-12-21 the Tpay sandbox API (`openapi.sandbox.tpay.com`) refused every request with HTTP 403 (Cloudflare block).
+Check them before going live: `tests/Sandbox` covers only some rows, the others need notifications sent to a public URL
+and the manual scenarios from [Tests against the Tpay sandbox](#tests-against-the-tpay-sandbox).
 
 | Assumption | Sandbox | Where |
 |------------|---------|-------|
