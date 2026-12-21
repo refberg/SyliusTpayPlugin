@@ -39,8 +39,15 @@ recurring payments, marketplace, partial refunds started from Sylius.
 
 | Sylius  | PHP     | Symfony                            |
 |---------|---------|------------------------------------|
-| 2.2.15+ | 8.2–8.4 | 6.4, 7.4                           |
-| 2.3.5+  | 8.3–8.5 | 6.4, 7.4, 8.x (8.x needs PHP 8.4+) |
+| 2.2.12+ | 8.2–8.4 | 6.4, 7.4                           |
+| 2.3.2+  | 8.3–8.5 | 6.4, 7.4, 8.x (8.x needs PHP 8.4+) |
+
+The plugin requires Sylius 2.2.12+ or 2.3.2+ because earlier releases have Sylius bugs in the payment flow: before
+2.2.12 and 2.3.2, paying again in the shop with the same payment method after two unsuccessful payment requests can fail
+with HTTP 500 (`NonUniqueResultException` in Sylius); before 2.2.10, Sylius does not declare a conflict with
+`doctrine/orm` 3.7+, with which cancelling a payment request fails; and before 2.2.9, the Shop API accepts the `refund`
+payment request action. Use the latest 2.2.x or 2.3.x release: older releases have known security vulnerabilities
+(Composer refuses to install them unless you disable its security blocking).
 
 API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,

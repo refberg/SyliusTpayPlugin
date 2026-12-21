@@ -6,6 +6,15 @@ deprecated code is removed in 2.0.
 
 ## Unreleased
 
+## 0.9.1 (2026-12-21)
+
+### Changed
+
+- Requires `sylius/sylius` 2.2.12+ or 2.3.2+ (0.9.0 required 2.2.15+ or 2.3.5+). Use the latest 2.2.x or 2.3.x release:
+  releases before 2.2.13 and 2.3.3 lack the fixes for the Sylius security advisories GHSA-qf53-r587-295p,
+  GHSA-vhpc-rcxq-vfgr and GHSA-fpgw-g9hj-m43q of 2026-11-18, releases before 2.2.15 and 2.3.5 lack the fix for
+  GHSA-rqvj-fxpc-7jc4 of 2026-12-17, and Composer refuses to install them unless its security blocking is disabled.
+
 ## 0.9.0 (2026-12-21)
 
 First release.
