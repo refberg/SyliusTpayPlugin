@@ -68,7 +68,7 @@
         "symfony/webpack-encore-bundle": "^2.2"
     },
     "conflict": {
-        "api-platform/symfony": ">=5.1"
+        "api-platform/metadata": ">=5.1"
     },
     "prefer-stable": true,
     "autoload": {

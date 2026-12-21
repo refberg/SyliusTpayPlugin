@@ -13,6 +13,11 @@
 Tpay payment gateway for Sylius 2, built on Sylius Payment Requests and the [Tpay OpenAPI](https://openapi.tpay.com/).
 It does not use Payum.
 
+Version 0.9 is a pre-release: the payment paths of the current code have not been run against the Tpay sandbox yet,
+and some assumptions that the payment state depends on are not confirmed (see
+[Assumptions not confirmed on the Tpay sandbox](#assumptions-not-confirmed-on-the-tpay-sandbox)).
+Version 1.0 follows once they are checked.
+
 ## Features
 
 - Tpay hosted payment page (redirect) in the shop checkout and in the Sylius API. The customer picks
@@ -39,7 +44,9 @@ recurring payments, marketplace, partial refunds started from Sylius.
 
 API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,
-so the plugin declares a `conflict` with `api-platform/symfony` 5.1+.
+and with Sylius 2.3.6 the same happens when `api-platform/metadata` 5.1 is installed with `api-platform/symfony` 5.0.
+The plugin therefore declares a `conflict` with `api-platform/metadata` 5.1+, which every API Platform 5.1 component
+requires.
 
 PHP extensions: `openssl` (notification signatures), `json`, `mbstring`.
 
@@ -57,10 +64,11 @@ a transaction in another currency fails and the customer cannot pay.
 
 ## Installation
 
-1. Install the package:
+1. Install the package from the GitHub repository (it is not on Packagist yet):
 
    ```bash
-   composer require refberg/sylius-tpay-plugin
+   composer config repositories.refberg-sylius-tpay-plugin vcs https://github.com/refberg/SyliusTpayPlugin
+   composer require refberg/sylius-tpay-plugin:^0.9
    ```
 
 2. Register the bundle in `config/bundles.php`, if Symfony Flex did not do it:
@@ -395,20 +403,32 @@ notification. The payment stays `completed`, because Sylius has no state for a p
 - Tpay traffic goes through the `refberg_tpay.http_client` service (an alias of `http_client`).
   You can override it, for example to use a proxy.
 
-## Assumptions checked only against the documentation
+## Assumptions not confirmed on the Tpay sandbox
 
-These points come from the Tpay documentation and the official PHP SDK, not from a run against the Tpay sandbox.
-They are covered by tests against `tests/Support/FakeTpay.php`, which implements them as described; check them with
-`tests/Sandbox` before going live.
+These points come from the Tpay documentation and the official PHP SDK. They are covered by tests against
+`tests/Support/FakeTpay.php`, which implements them as described. The rows marked "Confirmed 2026-11-08" were checked on
+the Tpay sandbox (`tests/Sandbox` and notifications through a public URL) on earlier code (commit `727da40`). Since then
+the plugin has changed how it checks the transaction status, cancels transactions, handles notifications, sets the
+payment state and saves cancellations and refunds started in Sylius. Nothing has been confirmed on the current code: on
+2026-12-21 the Tpay sandbox API (`openapi.sandbox.tpay.com`) refused every request with HTTP 403 (Cloudflare block).
+Check them before going live: `tests/Sandbox` covers only some rows, the others need notifications sent to a public URL
+and the manual scenarios from [Tests against the Tpay sandbox](#tests-against-the-tpay-sandbox).
 
-| Assumption | Where |
-|------------|-------|
-| `POST /oauth/auth` accepts a JSON body (as the official SDK sends it; the API reference names multipart form data). | `AccessTokenProvider` |
-| `GET /transactions/{transactionId}` takes the transaction ID returned on creation; notifications name the transaction by its title (`tr_id`). | `TpayClient`, `NotifyPaymentRequestHandler` |
-| A refund status other than `done`, `authorized`, `blik_processed` (finalized) or `cancel`, `declined` (canceled) means the refund is in progress. Refunds listed without a status (no bank account, cards) are in progress. | `TpayRefund`, `TpayClient` |
-| `tr_status` is `TRUE` (or `PAID`) for a payment and `CHARGEBACK` for a full refund; partial refunds send no notification. | `NotificationParser` |
-| After the customer switches the payment method in Sylius, the old Tpay transaction still accepts a payment unless it is cancelled. `POST /transactions/{transactionId}/cancel` cancels only a `pending` transaction and refuses a paid one (the tests assume HTTP 409). A cancelled transaction cannot be paid, and a payment that goes through anyway is refunded to the payer by Tpay. Not checked on the sandbox. | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `FakeTpay` |
-| A transaction in another currency than PLN is rejected without a multi-currency agreement. | `FakeTpay` |
+| Assumption | Sandbox | Where |
+|------------|---------|-------|
+| `POST /oauth/auth` accepts a JSON body (as the official SDK sends it; the API reference names multipart form data). | Confirmed 2026-11-08 | `AccessTokenProvider` |
+| `GET /transactions/{transactionId}` takes the transaction ID returned on creation; notifications name the transaction by its title (`tr_id`). | Confirmed 2026-11-08 | `TpayClient`, `NotifyPaymentRequestHandler` |
+| A refund status other than `done`, `authorized`, `blik_processed` (finalized) or `cancel`, `declined` (canceled) means the refund is in progress. Refunds listed without a status (no bank account, cards) are in progress. | Refund from Sylius confirmed 2026-11-08; the status list and refunds without a status not confirmed | `TpayRefund`, `TpayClient` |
+| `tr_status` is `TRUE` (or `PAID`) for a payment and `CHARGEBACK` for a full refund; partial refunds send no notification. | `TRUE` confirmed 2026-11-08; `PAID`, `CHARGEBACK` and partial refunds not confirmed | `NotificationParser` |
+| Notifications are signed with `md5sum` (security code) and `X-JWS-Signature` (certificate from `secure.sandbox.tpay.com/x509/` or `secure.tpay.com/x509/`); Tpay accepts the answer HTTP 200 `TRUE`. | Confirmed 2026-11-08 (sandbox) | `ChecksumVerifier`, `JwsVerifier`, `NotifyResponseProvider` |
+| Tpay resends a notification until it gets HTTP 200 `TRUE`, stops after HTTP 404 and does not follow redirects. | Not confirmed | `NotifyResponseProvider` |
+| `GET /transactions/{transactionId}/refunds` lists the refunds made in the Tpay panel, partial ones too, with their amounts. The plugin subtracts them from the amount it refunds. | Only an empty list confirmed 2026-11-08 | `TpayClient`, `PaymentSynchronizer`, `RefundPaymentRequestHandler` |
+| `POST /transactions/{transactionId}/refunds` with an amount refunds that amount (the rest after refunds made in the Tpay panel). | Not confirmed (only the full refund without an amount was run) | `TpayClient` |
+| A paid transaction has the status `paid` or `correct`; a full refund moves it to the status `refund`. The status check refunds the Sylius payment on `refund`. | Reading a paid transaction confirmed 2026-11-08; the `refund` status not confirmed | `TpayTransaction`, `PaymentStateApplier` |
+| `POST /transactions/{transactionId}/cancel` cancels a `pending` transaction. | Confirmed 2026-11-08 | `CancelPaymentRequestHandler` |
+| After the customer switches the payment method in Sylius, the old Tpay transaction still accepts a payment unless it is cancelled. Tpay refuses to cancel a paid transaction (the tests assume HTTP 409). A cancelled transaction cannot be paid, and a payment that goes through anyway is refunded to the payer by Tpay. | Not confirmed | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `FakeTpay` |
+| Tpay refuses to read or cancel a transaction of another merchant (HTTP 4xx, for example 404). The plugin accepts a transaction only when it was read with the credentials of the merchant that created it and its title, `hiddenDescription`, amount and currency match the Sylius payment. | Not confirmed | `TpayClient`, `CancelPaymentRequestHandler`, `TpayTransactionValidator` |
+| A transaction in another currency than PLN is rejected without a multi-currency agreement. | Not confirmed | `FakeTpay` |
 
 ## Extending
 

@@ -13,6 +13,11 @@
 Bramka płatności Tpay dla Sylius 2, oparta na Payment Requests Syliusa i [Tpay OpenAPI](https://openapi.tpay.com/).
 Nie korzysta z Payum.
 
+Wersja 0.9 jest wydaniem wstępnym: ścieżki płatności w obecnym kodzie nie zostały jeszcze uruchomione na sandboxie Tpay,
+a część założeń, od których zależy stan płatności, nie jest potwierdzona (zob.
+[Założenia niepotwierdzone na sandboxie Tpay](#założenia-niepotwierdzone-na-sandboxie-tpay)).
+Wersja 1.0 pojawi się po ich sprawdzeniu.
+
 ## Funkcje
 
 - Strona płatności Tpay (przekierowanie) w checkoucie sklepu i w API Syliusa. Klient wybiera kanał płatności
@@ -39,7 +44,8 @@ płatności cykliczne, marketplace, zwroty częściowe zlecane z Syliusa.
 
 API Platform 5.1 nie jest jeszcze obsługiwane: z Syliusem 2.3.5 alias API Platform
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` wskazuje klasę Syliusa, która nie implementuje tego interfejsu,
-dlatego plugin deklaruje `conflict` z `api-platform/symfony` 5.1+.
+a z Syliusem 2.3.6 dzieje się to samo, gdy `api-platform/metadata` 5.1 jest zainstalowane z `api-platform/symfony` 5.0.
+Dlatego plugin deklaruje `conflict` z `api-platform/metadata` 5.1+, którego wymaga każdy komponent API Platform 5.1.
 
 Rozszerzenia PHP: `openssl` (podpisy notyfikacji), `json`, `mbstring`.
 
@@ -57,10 +63,11 @@ transakcja w innej walucie się nie utworzy i klient nie zapłaci.
 
 ## Instalacja
 
-1. Zainstaluj pakiet:
+1. Zainstaluj pakiet z repozytorium na GitHubie (nie ma go jeszcze w Packagist):
 
    ```bash
-   composer require refberg/sylius-tpay-plugin
+   composer config repositories.refberg-sylius-tpay-plugin vcs https://github.com/refberg/SyliusTpayPlugin
+   composer require refberg/sylius-tpay-plugin:^0.9
    ```
 
 2. Zarejestruj bundle w `config/bundles.php`, jeśli nie zrobił tego Symfony Flex:
@@ -394,20 +401,33 @@ sumują się do całej kwoty. Pojawiają się w szczegółach płatności przy n
 - Ruch do Tpay przechodzi przez serwis `refberg_tpay.http_client` (alias `http_client`).
   Możesz go nadpisać, np. aby użyć proxy.
 
-## Założenia sprawdzone tylko z dokumentacją
+## Założenia niepotwierdzone na sandboxie Tpay
 
-Te punkty pochodzą z dokumentacji Tpay i oficjalnego SDK PHP, a nie z testu na sandboxie Tpay.
-Pokrywają je testy z `tests/Support/FakeTpay.php`, który implementuje je zgodnie z opisem; sprawdź je
-przez `tests/Sandbox` przed uruchomieniem produkcyjnym.
+Te punkty pochodzą z dokumentacji Tpay i oficjalnego SDK PHP. Pokrywają je testy z `tests/Support/FakeTpay.php`,
+który implementuje je zgodnie z opisem. Wiersze oznaczone „Potwierdzone 2026-11-08” sprawdzono na sandboxie Tpay
+(`tests/Sandbox` i notyfikacje przez publiczny adres) na wcześniejszym kodzie (commit `727da40`). Od tego czasu zmieniło
+się w pluginie sprawdzanie statusu transakcji, anulowanie transakcji, obsługa notyfikacji, ustalanie stanu płatności
+oraz zapis anulowania i zwrotu zleconych w Syliusie.
+Na aktualnym kodzie niczego nie potwierdzono: 2026-12-21 API sandboxa Tpay (`openapi.sandbox.tpay.com`) odrzucało każde
+żądanie z HTTP 403 (blokada Cloudflare). Sprawdź je przed uruchomieniem produkcyjnym: `tests/Sandbox` obejmuje tylko część
+wierszy, pozostałe wymagają notyfikacji na publiczny adres i scenariuszy ręcznych z sekcji
+[Testy na sandboxie Tpay](#testy-na-sandboxie-tpay).
 
-| Założenie | Gdzie |
-|-----------|-------|
-| `POST /oauth/auth` przyjmuje body JSON (tak wysyła oficjalne SDK; dokumentacja API podaje multipart form data). | `AccessTokenProvider` |
-| `GET /transactions/{transactionId}` przyjmuje ID transakcji zwrócone przy tworzeniu; notyfikacje wskazują transakcję po tytule (`tr_id`). | `TpayClient`, `NotifyPaymentRequestHandler` |
-| Status zwrotu inny niż `done`, `authorized`, `blik_processed` (zakończony) albo `cancel`, `declined` (anulowany) oznacza zwrot w toku. Zwroty bez statusu (brak konta bankowego, karty) są w toku. | `TpayRefund`, `TpayClient` |
-| `tr_status` to `TRUE` (albo `PAID`) dla płatności i `CHARGEBACK` dla pełnego zwrotu; zwroty częściowe nie wysyłają notyfikacji. | `NotificationParser` |
-| Po zmianie metody płatności w Syliusie stara transakcja Tpay nadal przyjmuje wpłatę, chyba że zostanie anulowana. `POST /transactions/{transactionId}/cancel` anuluje tylko transakcję `pending`, a opłaconej odmawia (testy zakładają HTTP 409). Anulowanej transakcji nie da się opłacić, a płatność, która mimo to przejdzie, Tpay zwraca płatnikowi. Nie sprawdzono na sandboxie. | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `FakeTpay` |
-| Transakcja w walucie innej niż PLN jest odrzucana bez umowy na wiele walut. | `FakeTpay` |
+| Założenie | Sandbox | Gdzie |
+|-----------|---------|-------|
+| `POST /oauth/auth` przyjmuje body JSON (tak wysyła oficjalne SDK; dokumentacja API podaje multipart form data). | Potwierdzone 2026-11-08 | `AccessTokenProvider` |
+| `GET /transactions/{transactionId}` przyjmuje ID transakcji zwrócone przy tworzeniu; notyfikacje wskazują transakcję po tytule (`tr_id`). | Potwierdzone 2026-11-08 | `TpayClient`, `NotifyPaymentRequestHandler` |
+| Status zwrotu inny niż `done`, `authorized`, `blik_processed` (zakończony) albo `cancel`, `declined` (anulowany) oznacza zwrot w toku. Zwroty bez statusu (brak konta bankowego, karty) są w toku. | Zwrot z Syliusa potwierdzony 2026-11-08; lista statusów i zwroty bez statusu niepotwierdzone | `TpayRefund`, `TpayClient` |
+| `tr_status` to `TRUE` (albo `PAID`) dla płatności i `CHARGEBACK` dla pełnego zwrotu; zwroty częściowe nie wysyłają notyfikacji. | `TRUE` potwierdzone 2026-11-08; `PAID`, `CHARGEBACK` i zwroty częściowe niepotwierdzone | `NotificationParser` |
+| Notyfikacje są podpisane `md5sum` (kod bezpieczeństwa) i `X-JWS-Signature` (certyfikat z `secure.sandbox.tpay.com/x509/` albo `secure.tpay.com/x509/`); Tpay przyjmuje odpowiedź HTTP 200 `TRUE`. | Potwierdzone 2026-11-08 (sandbox) | `ChecksumVerifier`, `JwsVerifier`, `NotifyResponseProvider` |
+| Tpay ponawia notyfikację, dopóki nie dostanie HTTP 200 `TRUE`, przestaje po HTTP 404 i nie podąża za przekierowaniami. | Niepotwierdzone | `NotifyResponseProvider` |
+| `GET /transactions/{transactionId}/refunds` zwraca zwroty zrobione w panelu Tpay, także częściowe, z ich kwotami. Plugin odejmuje je od kwoty, którą zwraca. | Potwierdzona 2026-11-08 tylko pusta lista | `TpayClient`, `PaymentSynchronizer`, `RefundPaymentRequestHandler` |
+| `POST /transactions/{transactionId}/refunds` z kwotą zwraca tę kwotę (resztę po zwrotach z panelu Tpay). | Niepotwierdzone (uruchomiono tylko pełny zwrot bez kwoty) | `TpayClient` |
+| Opłacona transakcja ma status `paid` albo `correct`; pełny zwrot przenosi ją w status `refund`. Sprawdzanie statusu zwraca płatność w Syliusie przy `refund`. | Odczyt opłaconej transakcji potwierdzony 2026-11-08; status `refund` niepotwierdzony | `TpayTransaction`, `PaymentStateApplier` |
+| `POST /transactions/{transactionId}/cancel` anuluje transakcję `pending`. | Potwierdzone 2026-11-08 | `CancelPaymentRequestHandler` |
+| Po zmianie metody płatności w Syliusie stara transakcja Tpay nadal przyjmuje wpłatę, chyba że zostanie anulowana. Anulowania opłaconej transakcji Tpay odmawia (testy zakładają HTTP 409). Anulowanej transakcji nie da się opłacić, a płatność, która mimo to przejdzie, Tpay zwraca płatnikowi. | Niepotwierdzone | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `FakeTpay` |
+| Tpay odmawia odczytu i anulowania transakcji innego sprzedawcy (HTTP 4xx, np. 404). Plugin przyjmuje transakcję tylko wtedy, gdy odczytał ją danymi dostępowymi sprzedawcy, który ją utworzył, a jej tytuł, `hiddenDescription`, kwota i waluta zgadzają się z płatnością w Syliusie. | Niepotwierdzone | `TpayClient`, `CancelPaymentRequestHandler`, `TpayTransactionValidator` |
+| Transakcja w walucie innej niż PLN jest odrzucana bez umowy na wiele walut. | Niepotwierdzone | `FakeTpay` |
 
 ## Rozszerzanie
 
