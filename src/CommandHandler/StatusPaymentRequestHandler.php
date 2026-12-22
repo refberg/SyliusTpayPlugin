@@ -16,6 +16,7 @@ use Refberg\SyliusTpayPlugin\Payment\PaymentStateApplierInterface;
 use Refberg\SyliusTpayPlugin\Payment\PaymentSynchronizerInterface;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Bundle\PaymentBundle\Provider\PaymentRequestProviderInterface;
+use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
@@ -55,6 +56,7 @@ final readonly class StatusPaymentRequestHandler
     {
         $paymentRequest = $this->paymentRequestProvider->provide($command);
         $payment = self::corePayment($paymentRequest);
+        $paid = null;
 
         try {
             $method = $paymentRequest->getMethod();
@@ -77,7 +79,7 @@ final readonly class StatusPaymentRequestHandler
                     continue;
                 }
                 if (PaymentStateApplierInterface::RESULT_COMPLETED === $this->synchronizer->synchronize($payment, $transactionId, $transactionCredentials)) {
-                    $this->restorePaidMethod($payment, $transactionMethod, $transactionId);
+                    $paid = [$transactionMethod, $transactionId];
                 }
             }
             $this->closeCaptureRequests($this->paymentRequestRepository, $payment);
@@ -87,6 +89,9 @@ final readonly class StatusPaymentRequestHandler
                 'reason' => $exception->getMessage(),
             ]);
             $this->failRequest($paymentRequest, $exception->getMessage());
+            if (null !== $paid) {
+                $this->saveRequestAndRestorePaidMethod($paymentRequest, $payment, ...$paid);
+            }
 
             return;
         }
@@ -99,5 +104,17 @@ final readonly class StatusPaymentRequestHandler
             'transaction_id' => $currentTransactionId,
             'tpay_status' => null !== $currentTransactionId ? $details->getTransactionStatus($currentTransactionId) : null,
         ]);
+        if (null !== $paid) {
+            $this->saveRequestAndRestorePaidMethod($paymentRequest, $payment, ...$paid);
+        }
+    }
+
+    private function saveRequestAndRestorePaidMethod(PaymentRequestInterface $paymentRequest, PaymentInterface $payment, PaymentMethodInterface $method, string $transactionId): void
+    {
+        if ($payment->getMethod() !== $method) {
+            // On a method change Sylius cancels the requests of other methods that are open in the database, so the finished one is saved first.
+            $this->paymentRequestRepository?->add($paymentRequest);
+        }
+        $this->restorePaidMethod($payment, $method, $transactionId);
     }
 }

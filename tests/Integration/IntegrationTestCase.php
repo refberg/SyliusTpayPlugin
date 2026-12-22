@@ -162,6 +162,20 @@ abstract class IntegrationTestCase extends WebTestCase
         return $method;
     }
 
+    protected function switchToBankTransfer(PaymentInterface $payment): void
+    {
+        $bankTransfer = $this->factory('payment_method')->createNew();
+        self::assertInstanceOf(PaymentMethodInterface::class, $bankTransfer);
+        $bankTransfer->setCode('BANK_TRANSFER');
+        $bankTransfer->setCurrentLocale('en_US');
+        $bankTransfer->setFallbackLocale('en_US');
+        $bankTransfer->setName('Bank transfer');
+        $payment = $this->reloadPayment($payment);
+        $payment->setMethod($bankTransfer);
+        $this->em()->persist($bankTransfer);
+        $this->em()->flush();
+    }
+
     /**
      * Creates and dispatches a payment request the same way the plugin's payment transition listener does.
      */

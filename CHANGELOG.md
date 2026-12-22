@@ -6,6 +6,13 @@ deprecated code is removed in 2.0.
 
 ## Unreleased
 
+### Fixed
+
+- A `status` payment request created through the API with a different payment method than the one that created
+  the paid Tpay transaction completes the payment and restores the paid method also when the customer had switched
+  the order to another payment method. In 0.9.1 the API answered with HTTP 422 and the payment stayed `new`.
+  The customer's return to the shop was not affected.
+
 ## 0.9.1 (2026-12-21)
 
 ### Changed
