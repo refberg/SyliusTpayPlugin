@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Refberg\SyliusTpayPlugin\Payment\PaymentDetails;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
+use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Core\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\PaymentRequestTransitions;
@@ -612,6 +613,166 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
         self::assertSame(PaymentRequestInterface::STATE_CANCELLED, $capture->getState());
         self::assertSame($captureResponse, $capture->getResponseData());
         self::assertSame('pending', $this->tpay->transaction($transactionId)['status']);
+    }
+
+    #[TestWith(['another method', 'notification'])]
+    #[TestWith(['another method', 'return'])]
+    #[TestWith(['another method', 'status'])]
+    #[TestWith(['same method after a switch', 'notification'])]
+    #[TestWith(['same method after a switch', 'return'])]
+    #[TestWith(['same method after a switch', 'status'])]
+    #[TestWith(['same method', 'notification'])]
+    #[TestWith(['same method', 'status'])]
+    public function test_paid_transaction_cancels_the_other_open_tpay_transaction_of_the_payment(string $secondTransaction, string $confirmedBy): void
+    {
+        [$payment, $paidTransactionId, $otherTransactionId] = $this->createPaymentWithTwoTpayTransactions($secondTransaction);
+        $this->tpay->setTransactionStatus($paidTransactionId, 'correct');
+
+        if ('notification' === $confirmedBy) {
+            self::assertSame(Response::HTTP_OK, $this->notifyTransaction($paidTransactionId)->getStatusCode());
+        } elseif ('return' === $confirmedBy) {
+            $this->client->request('GET', $this->returnUrl($otherTransactionId));
+            self::assertTrue($this->client->getResponse()->isRedirect());
+        } else {
+            $this->postPaymentRequest(['paymentId' => $payment->getId(), 'paymentMethodCode' => self::METHOD_CODE, 'action' => 'status']);
+            self::assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode());
+        }
+
+        self::assertSame('canceled', $this->tpay->transaction($otherTransactionId)['status']);
+        self::assertCount(1, $this->tpay->requests('POST', '#^/transactions/' . $otherTransactionId . '/cancel$#'));
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame(self::METHOD_CODE, $payment->getMethod()?->getCode());
+        $details = PaymentDetails::of($payment);
+        self::assertSame($paidTransactionId, $details->getCompletedTransactionId());
+        self::assertSame('canceled', $details->getTransactionStatus($otherTransactionId));
+        self::assertSame(
+            'another method' === $secondTransaction ? [['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'transaction_id' => $paidTransactionId]] : [],
+            $details->warnings(),
+        );
+    }
+
+    #[TestWith(['paid'])]
+    #[TestWith(['correct'])]
+    public function test_other_tpay_transaction_that_is_already_paid_is_not_cancelled_but_recorded_as_a_duplicate_payment(string $otherTransactionStatus): void
+    {
+        [$payment, $paidTransactionId, $otherTransactionId] = $this->createPaymentWithTwoTpayTransactions('same method');
+        $this->tpay->setTransactionStatus($paidTransactionId, 'correct');
+        $this->tpay->setTransactionStatus($otherTransactionId, $otherTransactionStatus);
+
+        self::assertSame(Response::HTTP_OK, $this->notifyTransaction($paidTransactionId)->getStatusCode());
+
+        self::assertSame([], $this->tpay->requests('POST', '#/cancel$#'));
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        $details = PaymentDetails::of($payment);
+        self::assertSame($paidTransactionId, $details->getCompletedTransactionId());
+        self::assertSame([['type' => PaymentDetails::WARNING_DUPLICATE_PAYMENT, 'transaction_id' => $otherTransactionId]], $details->warnings());
+    }
+
+    public function test_other_paid_tpay_transaction_with_another_amount_is_not_cancelled_when_restoring_the_paid_method(): void
+    {
+        $payment = $this->createPlacedOrder();
+        $this->payInShop();
+        $failingTransactionId = $this->tpay->lastTransactionId();
+        $this->finalizeCaptureRequests(PaymentRequestTransitions::TRANSITION_FAIL);
+        [$payment, $paidTransactionId, $otherTransactionId] = $this->createSecondTpayTransaction($payment, 'another method');
+        $this->tpay->setTransactionStatus($paidTransactionId, 'correct');
+        $this->tpay->setTransactionStatus($otherTransactionId, 'correct');
+        $this->tpay->overrideTransaction($otherTransactionId, 'amount', 14.0);
+        $this->tpay->failNextRequest(503, method: 'GET', pathPattern: '#^/transactions/' . $failingTransactionId . '$#');
+
+        $this->postPaymentRequest(['paymentId' => $payment->getId(), 'paymentMethodCode' => self::METHOD_CODE, 'action' => 'status']);
+
+        self::assertSame([], $this->tpay->requests('POST', '#^/transactions/' . $otherTransactionId . '/cancel$#'));
+        self::assertSame('canceled', $this->tpay->transaction($failingTransactionId)['status']);
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame(self::METHOD_CODE, $payment->getMethod()?->getCode());
+        $details = PaymentDetails::of($payment);
+        self::assertSame($paidTransactionId, $details->getCompletedTransactionId());
+        self::assertSame('correct', $details->getTransactionStatus($otherTransactionId));
+    }
+
+    #[TestWith([503, 'GET', '$#'])]
+    #[TestWith([503, 'POST', '/cancel$#'])]
+    #[TestWith([409, 'POST', '/cancel$#'])]
+    public function test_tpay_error_for_the_other_transaction_does_not_block_the_paid_payment(int $httpStatus, string $failedHttpMethod, string $pathEnd): void
+    {
+        [$payment, $paidTransactionId, $otherTransactionId] = $this->createPaymentWithTwoTpayTransactions('another method');
+        $this->tpay->setTransactionStatus($paidTransactionId, 'correct');
+        $this->tpay->failNextRequest($httpStatus, method: $failedHttpMethod, pathPattern: '#^/transactions/' . $otherTransactionId . $pathEnd);
+
+        $response = $this->notifyTransaction($paidTransactionId);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertSame('TRUE', $response->getContent());
+
+        self::assertCount('POST' === $failedHttpMethod ? 1 : 0, $this->tpay->requests('POST', '#^/transactions/' . $otherTransactionId . '/cancel$#'));
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame(self::METHOD_CODE, $payment->getMethod()?->getCode());
+        self::assertSame('pending', PaymentDetails::of($payment)->getTransactionStatus($otherTransactionId));
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $this->paymentRequests(PaymentRequestInterface::ACTION_NOTIFY)[0]->getState());
+
+        $this->tpay->setTransactionStatus($otherTransactionId, 'correct');
+        $body = $this->tpay->notificationBody($otherTransactionId, override: ['id' => '2020'], securityCode: 'other-security-code');
+        self::assertSame(Response::HTTP_OK, $this->notify($body, methodCode: 'TPAY2')->getStatusCode());
+
+        $details = $this->details($payment);
+        self::assertSame($paidTransactionId, $details->getCompletedTransactionId());
+        self::assertContains(['type' => PaymentDetails::WARNING_DUPLICATE_PAYMENT, 'transaction_id' => $otherTransactionId], $details->warnings());
+    }
+
+    /**
+     * @return array{PaymentInterface, string, string} the payment and its two pending Tpay transactions, the older one first
+     */
+    private function createPaymentWithTwoTpayTransactions(string $secondTransaction): array
+    {
+        $payment = $this->createPlacedOrder();
+        if ('same method' !== $secondTransaction) {
+            return $this->createSecondTpayTransaction($payment, $secondTransaction);
+        }
+
+        foreach ([1, 2] as $ignored) {
+            $this->postPaymentRequest(['paymentId' => $payment->getId(), 'paymentMethodCode' => self::METHOD_CODE, 'payload' => ['continue_url' => 'https://app.example/payment/return']]);
+        }
+        $transactionIds = $this->tpay->transactionIds();
+        self::assertCount(2, $transactionIds);
+
+        return [$payment, $transactionIds[0], $transactionIds[1]];
+    }
+
+    /**
+     * Pays in the shop before and after a payment method switch.
+     *
+     * @return array{PaymentInterface, string, string}
+     */
+    private function createSecondTpayTransaction(PaymentInterface $payment, string $secondTransaction): array
+    {
+        $this->payInShop();
+        $firstTransactionId = $this->tpay->lastTransactionId();
+        $payment = $this->reloadPayment($payment);
+
+        // The switch cancels the first transaction, so it stays open only when Tpay does not accept that request.
+        $this->tpay->failNextRequest(503, method: 'POST', pathPattern: '#^/transactions/' . $firstTransactionId . '/cancel$#');
+        if ('another method' === $secondTransaction) {
+            $payment->setMethod($this->createTpayMethod('TPAY2', ['merchant_id' => '2020', 'security_code' => 'other-security-code']));
+        } else {
+            $this->switchToBankTransfer($payment);
+            $payment = $this->reloadPayment($payment);
+            $tpayMethod = self::service(ObjectRepository::class, 'sylius.repository.payment_method')->findOneBy(['code' => self::METHOD_CODE]);
+            self::assertInstanceOf(PaymentMethodInterface::class, $tpayMethod);
+            $payment->setMethod($tpayMethod);
+        }
+        $this->em()->flush();
+        self::assertSame('pending', $this->tpay->transaction($firstTransactionId)['status']);
+        self::assertCount(1, $this->tpay->requests('POST', '#/cancel$#'));
+        $this->payInShop();
+        $secondTransactionId = $this->tpay->lastTransactionId();
+        self::assertNotSame($firstTransactionId, $secondTransactionId);
+
+        return [$payment, $firstTransactionId, $secondTransactionId];
     }
 
     private function finalizeCaptureRequests(string $transition): void

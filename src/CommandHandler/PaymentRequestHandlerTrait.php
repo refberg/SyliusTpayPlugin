@@ -6,8 +6,15 @@ namespace Refberg\SyliusTpayPlugin\CommandHandler;
 
 use LogicException;
 use Psr\Log\LoggerInterface;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayApiException;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayException;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayTransportException;
 use Refberg\SyliusTpayPlugin\Api\Model\TpayTransaction;
+use Refberg\SyliusTpayPlugin\Api\TpayClientInterface;
+use Refberg\SyliusTpayPlugin\Config\CredentialsResolverInterface;
+use Refberg\SyliusTpayPlugin\Config\InvalidConfigurationException;
 use Refberg\SyliusTpayPlugin\Payment\PaymentDetails;
+use Refberg\SyliusTpayPlugin\Payment\PaymentSynchronizerInterface;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Payment\Model\PaymentMethodInterface;
@@ -15,8 +22,11 @@ use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\PaymentRequestTransitions;
 use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
+use function array_shift;
+use function array_slice;
 use function in_array;
 use function is_string;
+use function sprintf;
 
 /**
  * @internal
@@ -122,6 +132,82 @@ trait PaymentRequestHandlerTrait
             'tpay_transaction_id' => $transactionId,
             'switched_to_method' => $previousMethod?->getCode(),
         ]);
+    }
+
+    /**
+     * CaptureCancelledListener cannot be relied on for these transactions: what it can read depends on the Sylius encryption settings and on the order in which entities are loaded.
+     *
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
+     */
+    private function cancelOtherTransactions(PaymentSynchronizerInterface $synchronizer, ?TpayClientInterface $client, CredentialsResolverInterface $credentialsResolver, ?PaymentMethodRepositoryInterface $paymentMethodRepository, PaymentInterface $payment, PaymentMethodInterface $fallback): void
+    {
+        if (!$client instanceof TpayClientInterface) {
+            return;
+        }
+
+        $uncheckedTransactionIds = PaymentDetails::of($payment)->getOpenTransactionIds();
+        foreach (array_slice($uncheckedTransactionIds, 0, 3) as $transactionId) {
+            array_shift($uncheckedTransactionIds);
+            $status = null;
+            $refusal = '';
+            $reason = null;
+            $unreachable = false;
+
+            try {
+                $credentials = $credentialsResolver->resolve($this->transactionMethod($paymentMethodRepository, PaymentDetails::of($payment), $transactionId, $fallback));
+                $status = $client->getTransaction($credentials, $transactionId)->status;
+                if (TpayTransaction::STATUS_PENDING === $status) {
+                    try {
+                        $client->cancelTransaction($credentials, $transactionId);
+                    } catch (TpayApiException $exception) {
+                        if ($exception->isTransient() || $exception->isAuthorizationError()) {
+                            throw $exception;
+                        }
+                        // Tpay refuses to cancel a transaction that has just been paid, so the status is read again.
+                        $refusal = ' ' . $exception->getMessage();
+                    }
+                    $status = $client->getTransaction($credentials, $transactionId)->status;
+                }
+
+                if (TpayTransaction::isPaidStatus($status)) {
+                    $synchronizer->synchronize($payment, $transactionId, $credentials);
+                } elseif (!in_array($status, [TpayTransaction::STATUS_REFUND, TpayTransaction::STATUS_CANCELED], true)) {
+                    $reason = sprintf('Tpay transaction "%s" has the status "%s".%s', $transactionId, $status, $refusal);
+                }
+            } catch (TpayException|InvalidConfigurationException $exception) {
+                $reason = $exception->getMessage();
+                $unreachable = $exception instanceof TpayTransportException;
+            }
+
+            if (null !== $status) {
+                $details = PaymentDetails::of($payment);
+                $details->recordTransactionStatus($transactionId, $status);
+                $details->save();
+            }
+            if (null === $reason) {
+                continue;
+            }
+
+            $message = TpayTransaction::isPaidStatus($status)
+                ? 'Another Tpay transaction of a paid payment is paid too, but it could not be verified; refund it manually in the Tpay panel.'
+                : 'Could not cancel another Tpay transaction of a paid payment; check it in the Tpay panel.';
+            $this->logger->error($message, [
+                'payment_id' => $payment->getId(),
+                'tpay_transaction_id' => $transactionId,
+                'tpay_status' => $status,
+                'reason' => $reason,
+            ]);
+            if ($unreachable) {
+                break;
+            }
+        }
+
+        if ([] !== $uncheckedTransactionIds) {
+            $this->logger->error('Other open Tpay transactions of a paid payment were not checked; check them in the Tpay panel.', [
+                'payment_id' => $payment->getId(),
+                'tpay_transaction_ids' => $uncheckedTransactionIds,
+            ]);
+        }
     }
 
     private static function corePayment(PaymentRequestInterface $paymentRequest): PaymentInterface

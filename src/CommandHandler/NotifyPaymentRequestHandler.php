@@ -7,6 +7,7 @@ namespace Refberg\SyliusTpayPlugin\CommandHandler;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Refberg\SyliusTpayPlugin\Api\Exception\TpayApiException;
+use Refberg\SyliusTpayPlugin\Api\TpayClientInterface;
 use Refberg\SyliusTpayPlugin\Command\NotifyPaymentRequest;
 use Refberg\SyliusTpayPlugin\Config\CredentialsResolverInterface;
 use Refberg\SyliusTpayPlugin\Config\InvalidConfigurationException;
@@ -18,7 +19,9 @@ use Refberg\SyliusTpayPlugin\Payment\PaymentStateApplierInterface;
 use Refberg\SyliusTpayPlugin\Payment\PaymentSynchronizerInterface;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Bundle\PaymentBundle\Provider\PaymentRequestProviderInterface;
+use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
+use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
 
 /**
@@ -40,6 +43,7 @@ final readonly class NotifyPaymentRequestHandler
 
     /**
      * @param PaymentRequestRepositoryInterface<PaymentRequestInterface>|null $paymentRequestRepository
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
      */
     public function __construct(
         private PaymentRequestProviderInterface $paymentRequestProvider,
@@ -50,6 +54,8 @@ final readonly class NotifyPaymentRequestHandler
         private StateMachineInterface $stateMachine,
         private LoggerInterface $logger = new NullLogger(),
         private ?PaymentRequestRepositoryInterface $paymentRequestRepository = null,
+        private ?PaymentMethodRepositoryInterface $paymentMethodRepository = null,
+        private ?TpayClientInterface $client = null,
     ) {
     }
 
@@ -104,6 +110,7 @@ final readonly class NotifyPaymentRequestHandler
         }
 
         if (PaymentStateApplierInterface::RESULT_COMPLETED === $result) {
+            $this->cancelOtherTransactions($this->synchronizer, $this->client, $this->credentialsResolver, $this->paymentMethodRepository, $payment, $method);
             $this->restorePaidMethod($payment, $method, $transactionId);
         }
         $this->closeCaptureRequests($this->paymentRequestRepository, $payment, $transactionId);

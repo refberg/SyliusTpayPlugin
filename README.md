@@ -274,10 +274,22 @@ records a warning in the payment details (`refberg_tpay.warnings`) and logs a cr
 The same applies to a Tpay transaction paid after the payment failed or was cancelled in Sylius
 (`payment_completed_after_failure` warning). Refund such a transaction manually in the Tpay panel.
 
+When a Tpay transaction completes the payment, the plugin asks Tpay to cancel the other `pending` Tpay transactions of
+that payment (at most the three newest) and reads their status again. A transaction that is already paid is not
+cancelled: it is recorded as `duplicate_payment` and needs a manual refund. If the payment amount or currency has changed
+since that transaction was created, or Tpay returns an error while the plugin verifies the paid transaction, only an error
+is logged; such a transaction needs a manual refund too. An error is also logged when the cancellation fails, is not
+confirmed or was not attempted; it is not repeated, so check those transactions in the Tpay panel.
+There is one exception to both rules: when the encryption of payment data is disabled in Sylius, the other transaction was
+created with another payment method and it is still `pending` in the payment details (for example because its status could
+not be read or it was not checked), restoring the paid method may send a cancel request for that transaction (again),
+even if it has been paid.
+
 When the customer switches to another payment method while the Tpay transaction is still `pending`, Sylius cancels
 the capture payment request and the plugin asks Tpay to cancel that transaction (`POST /transactions/{transactionId}/cancel`).
 The answer is only logged: the plugin runs this inside the Doctrine flush of the method change and writes nothing there,
-so the transaction status changes only with a notification or a status check. A `canceled` transaction does not fail
+so the transaction status changes only with a notification, a status check or when the plugin reads it after another Tpay
+transaction paid the payment (see above). A `canceled` transaction does not fail
 a payment that now uses another method, also another Tpay method or the same Tpay method after switching back,
 because the capture request of that transaction was cancelled at the switch.
 
@@ -402,8 +414,11 @@ notification. The payment stays `completed`, because Sylius has no state for a p
   certificate must come from `https://secure.tpay.com/x509/` (sandbox: `https://secure.sandbox.tpay.com/x509/`),
   be signed by the Tpay root CA from the same host and be valid at the time of the check. Certificates are cached
   for a day in the `refberg_tpay.cache` pool and downloaded again after a failed check.
-- Refunds and cancellations are sent to Tpay only for a payment that is already refunded or cancelled in Sylius,
-  so they cannot be triggered through the shop API.
+- Refunds are sent to Tpay only for a payment that is already refunded in Sylius, so they cannot be triggered through
+  the shop API.
+- Cancellations are sent to Tpay only when the payment is cancelled in Sylius, when the payment method is changed
+  while the Tpay transaction is still `pending`, or for the other `pending` Tpay transactions of a payment after the
+  Tpay API confirmed that one of its transactions is paid.
 - Secrets and OAuth tokens are never logged or put into payment request data.
   Exception messages contain only HTTP status codes and Tpay error codes.
 - The OAuth token is cached in the `refberg_tpay.cache` pool (by default `cache.app`) until shortly before it expires.
@@ -432,8 +447,8 @@ and the manual scenarios from [Tests against the Tpay sandbox](#tests-against-th
 | `GET /transactions/{transactionId}/refunds` lists the refunds made in the Tpay panel, partial ones too, with their amounts. The plugin subtracts them from the amount it refunds. | Only an empty list confirmed 2026-11-08 | `TpayClient`, `PaymentSynchronizer`, `RefundPaymentRequestHandler` |
 | `POST /transactions/{transactionId}/refunds` with an amount refunds that amount (the rest after refunds made in the Tpay panel). | Not confirmed (only the full refund without an amount was run) | `TpayClient` |
 | A paid transaction has the status `paid` or `correct`; a full refund moves it to the status `refund`. The status check refunds the Sylius payment on `refund`. | Reading a paid transaction confirmed 2026-11-08; the `refund` status not confirmed | `TpayTransaction`, `PaymentStateApplier` |
-| `POST /transactions/{transactionId}/cancel` cancels a `pending` transaction. | Confirmed 2026-11-08 | `CancelPaymentRequestHandler` |
-| After the customer switches the payment method in Sylius, the old Tpay transaction still accepts a payment unless it is cancelled. Tpay refuses to cancel a paid transaction (the tests assume HTTP 409). A cancelled transaction cannot be paid, and a payment that goes through anyway is refunded to the payer by Tpay. | Not confirmed | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `FakeTpay` |
+| `POST /transactions/{transactionId}/cancel` cancels a `pending` transaction. | Confirmed 2026-11-08 | `CancelPaymentRequestHandler`, `StatusPaymentRequestHandler`, `NotifyPaymentRequestHandler` |
+| After the customer switches the payment method in Sylius, the old Tpay transaction still accepts a payment unless it is cancelled. Tpay refuses to cancel a paid transaction (the tests assume HTTP 409). A cancelled transaction cannot be paid, and a payment that goes through anyway is refunded to the payer by Tpay. | Not confirmed | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `StatusPaymentRequestHandler`, `NotifyPaymentRequestHandler`, `FakeTpay` |
 | Tpay refuses to read or cancel a transaction of another merchant (HTTP 4xx, for example 404). The plugin accepts a transaction only when it was read with the credentials of the merchant that created it and its title, `hiddenDescription`, amount and currency match the Sylius payment. | Not confirmed | `TpayClient`, `CancelPaymentRequestHandler`, `TpayTransactionValidator` |
 | A transaction in another currency than PLN is rejected without a multi-currency agreement. | Not confirmed | `FakeTpay` |
 

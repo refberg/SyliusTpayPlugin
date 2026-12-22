@@ -92,7 +92,7 @@ final class FakeTpay
     /** @var list<array{method: string, path: string, body: string, headers: array<string, string>}> */
     private array $requests = [];
 
-    /** @var list<array{int, array<string, mixed>, string|null}> */
+    /** @var list<array{int, array<string, mixed>, string|null, string|null}> */
     private array $queuedFailures = [];
 
     /** @var array<string, true> */
@@ -141,8 +141,8 @@ final class FakeTpay
             return self::json(401, ['result' => 'failed', 'errors' => [['errorCode' => 'unauthorized']]]);
         }
 
-        foreach ($this->queuedFailures as $index => [$status, $data, $failedMethod]) {
-            if (null === $failedMethod || $failedMethod === $method) {
+        foreach ($this->queuedFailures as $index => [$status, $data, $failedMethod, $pathPattern]) {
+            if ((null === $failedMethod || $failedMethod === $method) && (null === $pathPattern || 1 === preg_match($pathPattern, $path))) {
                 array_splice($this->queuedFailures, $index, 1);
 
                 return self::json($status, $data);
@@ -210,11 +210,11 @@ final class FakeTpay
     }
 
     /**
-     * Fails the next API request, or the next one with the given HTTP method.
+     * Fails the next API request, or the next one with the given HTTP method and a path matching $pathPattern.
      */
-    public function failNextRequest(int $httpStatus, string $errorCode = 'internal_error', ?string $method = null): void
+    public function failNextRequest(int $httpStatus, string $errorCode = 'internal_error', ?string $method = null, ?string $pathPattern = null): void
     {
-        $this->queuedFailures[] = [$httpStatus, ['result' => 'failed', 'requestId' => 'fake', 'errors' => [['errorCode' => $errorCode, 'errorMessage' => 'Simulated failure']]], $method];
+        $this->queuedFailures[] = [$httpStatus, ['result' => 'failed', 'requestId' => 'fake', 'errors' => [['errorCode' => $errorCode, 'errorMessage' => 'Simulated failure']]], $method, $pathPattern];
     }
 
     public function makeCertificatesUnavailable(): void
