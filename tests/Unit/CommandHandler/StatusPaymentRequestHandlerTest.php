@@ -35,6 +35,9 @@ use function in_array;
 
 final class StatusPaymentRequestHandlerTest extends TestCase
 {
+    /** @var list<array{string, string|null}> request state and payment method code at each save */
+    private array $saved = [];
+
     #[TestWith(['paid', PaymentRequestInterface::STATE_COMPLETED])]
     #[TestWith(['correct', PaymentRequestInterface::STATE_COMPLETED])]
     #[TestWith(['refund', PaymentRequestInterface::STATE_COMPLETED])]
@@ -98,6 +101,41 @@ final class StatusPaymentRequestHandlerTest extends TestCase
         self::assertSame(PaymentRequestInterface::STATE_PROCESSING, $capture->getState());
         self::assertSame('warning', $logger->records[0]['level'] ?? null);
         self::assertSame(['payment_id' => 42, 'reason' => 'Retrieving Tpay transaction failed (HTTP 503).'], $logger->records[0]['context']);
+    }
+
+    public function test_paid_method_is_restored_when_reading_an_older_transaction_fails(): void
+    {
+        $method = self::tpayMethod();
+        $payment = self::payment($method, ['T1', 'T2']);
+        $otherMethod = new PaymentMethod();
+        $otherMethod->setCode('BANK_TRANSFER');
+        $payment->setMethod($otherMethod);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static fn (PaymentInterface $synchronized, string $transactionId): string => 'T2' === $transactionId
+            ? PaymentStateApplierInterface::RESULT_COMPLETED
+            : throw new TpayApiException('Retrieving Tpay transaction failed (HTTP 503).', 503));
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer);
+
+        self::assertSame($method, $payment->getMethod());
+        self::assertSame([[PaymentRequestInterface::STATE_FAILED, 'BANK_TRANSFER']], $this->saved);
+        self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'transaction_id' => 'T2']], PaymentDetails::of($payment)->warnings());
+    }
+
+    public function test_paid_transaction_of_the_current_method_does_not_save_the_request(): void
+    {
+        $method = self::tpayMethod();
+        $payment = self::payment($method, ['T1']);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturn(PaymentStateApplierInterface::RESULT_COMPLETED);
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer);
+
+        self::assertSame([], $this->saved);
+        self::assertSame([], PaymentDetails::of($payment)->warnings());
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $statusRequest->getState());
     }
 
     public function test_invalid_configuration_fails_the_request(): void
@@ -166,6 +204,7 @@ final class StatusPaymentRequestHandlerTest extends TestCase
 
         self::assertSame(['T2' => '2020', 'T1' => FakeTpay::MERCHANT_ID], $checkedWithMerchantIds);
         self::assertSame($paidMethod, $payment->getMethod());
+        self::assertSame([[PaymentRequestInterface::STATE_COMPLETED, 'TPAY2']], $this->saved);
         self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'transaction_id' => 'T1']], PaymentDetails::of($payment)->warnings());
         self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $statusRequest->getState());
     }
@@ -267,6 +306,9 @@ final class StatusPaymentRequestHandlerTest extends TestCase
         $paymentRequestRepository->method('findByPaymentIdAndStates')->willReturnCallback(
             static fn (mixed $paymentId, array $states): array => array_values(array_filter($requests, static fn (PaymentRequestInterface $request): bool => in_array($request->getState(), $states, true))),
         );
+        $paymentRequestRepository->method('add')->willReturnCallback(function (PaymentRequestInterface $request): void {
+            $this->saved[] = [$request->getState(), $request->getPayment()->getMethod()?->getCode()];
+        });
 
         $handler = new StatusPaymentRequestHandler(
             $paymentRequestProvider,

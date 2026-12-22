@@ -9,7 +9,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Refberg\SyliusTpayPlugin\Payment\PaymentDetails;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
-use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Core\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\PaymentRequestTransitions;
@@ -613,20 +612,6 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
         self::assertSame(PaymentRequestInterface::STATE_CANCELLED, $capture->getState());
         self::assertSame($captureResponse, $capture->getResponseData());
         self::assertSame('pending', $this->tpay->transaction($transactionId)['status']);
-    }
-
-    private function switchToBankTransfer(PaymentInterface $payment): void
-    {
-        $bankTransfer = $this->factory('payment_method')->createNew();
-        self::assertInstanceOf(PaymentMethodInterface::class, $bankTransfer);
-        $bankTransfer->setCode('BANK_TRANSFER');
-        $bankTransfer->setCurrentLocale('en_US');
-        $bankTransfer->setFallbackLocale('en_US');
-        $bankTransfer->setName('Bank transfer');
-        $payment = $this->reloadPayment($payment);
-        $payment->setMethod($bankTransfer);
-        $this->em()->persist($bankTransfer);
-        $this->em()->flush();
     }
 
     private function finalizeCaptureRequests(string $transition): void
