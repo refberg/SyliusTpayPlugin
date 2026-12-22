@@ -7,6 +7,8 @@ namespace Tests\Refberg\SyliusTpayPlugin\Unit\CommandHandler;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Refberg\SyliusTpayPlugin\Api\Exception\TpayApiException;
+use Refberg\SyliusTpayPlugin\Api\Model\TpayTransaction;
+use Refberg\SyliusTpayPlugin\Api\TpayClientInterface;
 use Refberg\SyliusTpayPlugin\Command\StatusPaymentRequest;
 use Refberg\SyliusTpayPlugin\CommandHandler\StatusPaymentRequestHandler;
 use Refberg\SyliusTpayPlugin\Config\CredentialsResolver;
@@ -121,6 +123,60 @@ final class StatusPaymentRequestHandlerTest extends TestCase
         self::assertSame($method, $payment->getMethod());
         self::assertSame([[PaymentRequestInterface::STATE_FAILED, 'BANK_TRANSFER']], $this->saved);
         self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'transaction_id' => 'T2']], PaymentDetails::of($payment)->warnings());
+    }
+
+    #[TestWith([false, PaymentRequestInterface::STATE_COMPLETED])]
+    #[TestWith([true, PaymentRequestInterface::STATE_FAILED])]
+    public function test_paid_transaction_cancels_the_other_pending_transaction_before_the_paid_method_is_restored(bool $olderTransactionFails, string $expectedState): void
+    {
+        $method = self::tpayMethod();
+        $payment = self::payment($method, ['T1', 'T2']);
+        $otherMethod = new PaymentMethod();
+        $otherMethod->setCode('BANK_TRANSFER');
+        $payment->setMethod($otherMethod);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static function (PaymentInterface $synchronized, string $transactionId) use ($olderTransactionFails): string {
+            if ('T1' === $transactionId) {
+                return $olderTransactionFails ? throw new TpayApiException('Retrieving Tpay transaction failed (HTTP 503).', 503) : PaymentStateApplierInterface::RESULT_UNCHANGED;
+            }
+            $details = PaymentDetails::of($synchronized);
+            $details->recordTransactionStatus($transactionId, TpayTransaction::STATUS_CORRECT);
+            $details->save();
+
+            return PaymentStateApplierInterface::RESULT_COMPLETED;
+        });
+        $canceled = [];
+        $client = self::createStub(TpayClientInterface::class);
+        $client->method('cancelTransaction')->willReturnCallback(static function (TpayCredentials $credentials, string $transactionId) use (&$canceled, $payment): void {
+            $canceled[] = [$transactionId, $payment->getMethod()?->getCode()];
+        });
+        $client->method('getTransaction')->willReturnCallback(static function (TpayCredentials $credentials, string $transactionId) use (&$canceled): TpayTransaction {
+            return new TpayTransaction($transactionId, 'TR-' . $transactionId, [] === $canceled ? TpayTransaction::STATUS_PENDING : TpayTransaction::STATUS_CANCELED, 1500, 'PLN', null);
+        });
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, client: $client);
+
+        self::assertSame([['T1', 'BANK_TRANSFER']], $canceled);
+        self::assertSame(TpayTransaction::STATUS_CANCELED, PaymentDetails::of($payment)->getTransactionStatus('T1'));
+        self::assertSame($method, $payment->getMethod());
+        self::assertSame($expectedState, $statusRequest->getState());
+    }
+
+    public function test_other_transactions_are_not_cancelled_when_no_transaction_completes_the_payment(): void
+    {
+        $method = self::tpayMethod();
+        $payment = self::payment($method, ['T1', 'T2']);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturn(PaymentStateApplierInterface::RESULT_UNCHANGED);
+        $client = $this->createMock(TpayClientInterface::class);
+        $client->expects(self::never())->method('getTransaction');
+        $client->expects(self::never())->method('cancelTransaction');
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, client: $client);
+
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $statusRequest->getState());
     }
 
     public function test_paid_transaction_of_the_current_method_does_not_save_the_request(): void
@@ -297,7 +353,7 @@ final class StatusPaymentRequestHandlerTest extends TestCase
      * @param list<PaymentRequestInterface> $requests
      * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
      */
-    private function invoke(PaymentRequestInterface $statusRequest, array $requests, PaymentSynchronizerInterface $synchronizer, MemoryLogger $logger = new MemoryLogger(), ?PaymentLockerInterface $locker = null, ?PaymentMethodRepositoryInterface $paymentMethodRepository = null): void
+    private function invoke(PaymentRequestInterface $statusRequest, array $requests, PaymentSynchronizerInterface $synchronizer, MemoryLogger $logger = new MemoryLogger(), ?PaymentLockerInterface $locker = null, ?PaymentMethodRepositoryInterface $paymentMethodRepository = null, ?TpayClientInterface $client = null): void
     {
         $paymentRequestProvider = self::createStub(PaymentRequestProviderInterface::class);
         $paymentRequestProvider->method('provide')->willReturn($statusRequest);
@@ -319,6 +375,7 @@ final class StatusPaymentRequestHandlerTest extends TestCase
             $logger,
             $paymentRequestRepository,
             $paymentMethodRepository,
+            $client,
         );
 
         $handler(new StatusPaymentRequest('3f2504e0-4f89-11d3-9a0c-0305e82c3301'));

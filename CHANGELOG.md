@@ -12,6 +12,12 @@ deprecated code is removed in 2.0.
   the paid Tpay transaction completes the payment and restores the paid method also when the customer had switched
   the order to another payment method. In 0.9.1 the API answered with HTTP 422 and the payment stayed `new`.
   The customer's return to the shop was not affected.
+- When a Tpay transaction completes the payment, the plugin asks Tpay to cancel the other pending Tpay transactions
+  of that payment (at most the three newest) and reads their status again, to reduce the risk that the customer pays
+  twice. In 0.9.1, when the payment had two pending Tpay transactions (for example after two capture requests through
+  the API, or after a payment method switch when the cancellation of the old transaction failed, which was logged) and
+  one was paid, the other could still be paid, and nothing was logged about it when the payment was completed.
+  A Tpay error does not block the paid payment and is logged as an error.
 
 ## 0.9.1 (2026-12-21)
 

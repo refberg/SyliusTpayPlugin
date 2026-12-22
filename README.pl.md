@@ -274,10 +274,22 @@ zapisuje ostrzeżenie w szczegółach płatności (`refberg_tpay.warnings`) i lo
 na kanale `tpay`. Tak samo jest z transakcją Tpay opłaconą po tym, jak płatność w Syliusie stała się nieudana
 albo została anulowana (ostrzeżenie `payment_completed_after_failure`). Taką transakcję zwróć ręcznie w panelu Tpay.
 
+Gdy transakcja Tpay opłaci płatność, plugin prosi Tpay o anulowanie pozostałych transakcji Tpay tej płatności ze statusem
+`pending` (najwyżej trzech najnowszych) i ponownie odczytuje ich status. Transakcja już opłacona nie jest anulowana:
+zostaje zapisana jako `duplicate_payment` i wymaga ręcznego zwrotu. Jeśli kwota lub waluta płatności zmieniła się od
+utworzenia tej transakcji albo Tpay zwróci błąd, gdy plugin weryfikuje opłaconą transakcję, powstaje tylko błąd w logu;
+taka transakcja też wymaga ręcznego zwrotu. Błąd trafia do logu także wtedy, gdy anulowanie się nie uda, nie zostanie
+potwierdzone albo nie było próbowane; plugin go nie powtarza, więc sprawdź te transakcje w panelu Tpay.
+Od obu tych zasad jest jeden wyjątek: gdy szyfrowanie danych płatności w Syliusie jest wyłączone, pozostała transakcja
+powstała inną metodą płatności, a w szczegółach płatności nadal ma status `pending` (np. nie udało się odczytać jej
+statusu albo nie została sprawdzona), przywrócenie opłaconej metody może wysłać żądanie anulowania tej transakcji
+(ponownie), nawet jeśli została opłacona.
+
 Gdy klient zmieni metodę płatności, a transakcja Tpay ma jeszcze status `pending`, Sylius anuluje payment request
 capture, a plugin prosi Tpay o anulowanie tej transakcji (`POST /transactions/{transactionId}/cancel`). Odpowiedź
 trafia tylko do logu: plugin robi to wewnątrz flusha Doctrine zmiany metody i niczego tam nie zapisuje, więc status
-transakcji zmienia dopiero notyfikacja albo sprawdzenie statusu. Transakcja `canceled` nie oznacza jako nieudanej
+transakcji zmienia dopiero notyfikacja, sprawdzenie statusu albo odczyt po opłaceniu płatności inną transakcją Tpay
+(patrz wyżej). Transakcja `canceled` nie oznacza jako nieudanej
 płatności, która ma już inną metodę, także inną metodę Tpay albo tę samą metodę Tpay po powrocie do niej,
 bo payment request capture tej transakcji został anulowany przy zmianie metody.
 
@@ -400,8 +412,10 @@ sumują się do całej kwoty. Pojawiają się w szczegółach płatności przy n
   musi pochodzić z `https://secure.tpay.com/x509/` (sandbox: `https://secure.sandbox.tpay.com/x509/`), być podpisany
   przez główny certyfikat Tpay z tego samego hosta i być ważny w chwili sprawdzenia. Certyfikaty są trzymane przez dobę
   w puli `refberg_tpay.cache` i pobierane ponownie po nieudanym sprawdzeniu.
-- Zwroty i anulowania trafiają do Tpay tylko dla płatności już zwróconej albo anulowanej w Syliusie,
-  więc nie da się ich wywołać przez shop API.
+- Zwroty trafiają do Tpay tylko dla płatności już zwróconej w Syliusie, więc nie da się ich wywołać przez shop API.
+- Anulowania trafiają do Tpay tylko wtedy, gdy płatność zostanie anulowana w Syliusie, gdy metoda płatności zmieni się,
+  a transakcja Tpay ma jeszcze status `pending`, albo dla pozostałych transakcji Tpay płatności ze statusem `pending`,
+  gdy API Tpay potwierdzi opłacenie jednej z jej transakcji.
 - Sekrety i tokeny OAuth nigdy nie trafiają do logów ani do danych payment requestów.
   Komunikaty wyjątków zawierają tylko kody HTTP i kody błędów Tpay.
 - Token OAuth jest trzymany w puli `refberg_tpay.cache` (domyślnie `cache.app`) do chwili tuż przed wygaśnięciem.
@@ -431,8 +445,8 @@ wierszy, pozostałe wymagają notyfikacji na publiczny adres i scenariuszy ręcz
 | `GET /transactions/{transactionId}/refunds` zwraca zwroty zrobione w panelu Tpay, także częściowe, z ich kwotami. Plugin odejmuje je od kwoty, którą zwraca. | Potwierdzona 2026-11-08 tylko pusta lista | `TpayClient`, `PaymentSynchronizer`, `RefundPaymentRequestHandler` |
 | `POST /transactions/{transactionId}/refunds` z kwotą zwraca tę kwotę (resztę po zwrotach z panelu Tpay). | Niepotwierdzone (uruchomiono tylko pełny zwrot bez kwoty) | `TpayClient` |
 | Opłacona transakcja ma status `paid` albo `correct`; pełny zwrot przenosi ją w status `refund`. Sprawdzanie statusu zwraca płatność w Syliusie przy `refund`. | Odczyt opłaconej transakcji potwierdzony 2026-11-08; status `refund` niepotwierdzony | `TpayTransaction`, `PaymentStateApplier` |
-| `POST /transactions/{transactionId}/cancel` anuluje transakcję `pending`. | Potwierdzone 2026-11-08 | `CancelPaymentRequestHandler` |
-| Po zmianie metody płatności w Syliusie stara transakcja Tpay nadal przyjmuje wpłatę, chyba że zostanie anulowana. Anulowania opłaconej transakcji Tpay odmawia (testy zakładają HTTP 409). Anulowanej transakcji nie da się opłacić, a płatność, która mimo to przejdzie, Tpay zwraca płatnikowi. | Niepotwierdzone | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `FakeTpay` |
+| `POST /transactions/{transactionId}/cancel` anuluje transakcję `pending`. | Potwierdzone 2026-11-08 | `CancelPaymentRequestHandler`, `StatusPaymentRequestHandler`, `NotifyPaymentRequestHandler` |
+| Po zmianie metody płatności w Syliusie stara transakcja Tpay nadal przyjmuje wpłatę, chyba że zostanie anulowana. Anulowania opłaconej transakcji Tpay odmawia (testy zakładają HTTP 409). Anulowanej transakcji nie da się opłacić, a płatność, która mimo to przejdzie, Tpay zwraca płatnikowi. | Niepotwierdzone | `ShopPaymentFlowTest`, `CaptureCancelledListener`, `StatusPaymentRequestHandler`, `NotifyPaymentRequestHandler`, `FakeTpay` |
 | Tpay odmawia odczytu i anulowania transakcji innego sprzedawcy (HTTP 4xx, np. 404). Plugin przyjmuje transakcję tylko wtedy, gdy odczytał ją danymi dostępowymi sprzedawcy, który ją utworzył, a jej tytuł, `hiddenDescription`, kwota i waluta zgadzają się z płatnością w Syliusie. | Niepotwierdzone | `TpayClient`, `CancelPaymentRequestHandler`, `TpayTransactionValidator` |
 | Transakcja w walucie innej niż PLN jest odrzucana bez umowy na wiele walut. | Niepotwierdzone | `FakeTpay` |
 

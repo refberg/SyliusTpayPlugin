@@ -7,6 +7,7 @@ namespace Refberg\SyliusTpayPlugin\CommandHandler;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Refberg\SyliusTpayPlugin\Api\Exception\TpayException;
+use Refberg\SyliusTpayPlugin\Api\TpayClientInterface;
 use Refberg\SyliusTpayPlugin\Command\StatusPaymentRequest;
 use Refberg\SyliusTpayPlugin\Config\CredentialsResolverInterface;
 use Refberg\SyliusTpayPlugin\Config\InvalidConfigurationException;
@@ -49,6 +50,7 @@ final readonly class StatusPaymentRequestHandler
         private LoggerInterface $logger = new NullLogger(),
         private ?PaymentRequestRepositoryInterface $paymentRequestRepository = null,
         private ?PaymentMethodRepositoryInterface $paymentMethodRepository = null,
+        private ?TpayClientInterface $client = null,
     ) {
     }
 
@@ -90,6 +92,7 @@ final readonly class StatusPaymentRequestHandler
             ]);
             $this->failRequest($paymentRequest, $exception->getMessage());
             if (null !== $paid) {
+                $this->cancelOtherTransactions($this->synchronizer, $this->client, $this->credentialsResolver, $this->paymentMethodRepository, $payment, $paymentRequest->getMethod());
                 $this->saveRequestAndRestorePaidMethod($paymentRequest, $payment, ...$paid);
             }
 
@@ -105,6 +108,7 @@ final readonly class StatusPaymentRequestHandler
             'tpay_status' => null !== $currentTransactionId ? $details->getTransactionStatus($currentTransactionId) : null,
         ]);
         if (null !== $paid) {
+            $this->cancelOtherTransactions($this->synchronizer, $this->client, $this->credentialsResolver, $this->paymentMethodRepository, $payment, $paymentRequest->getMethod());
             $this->saveRequestAndRestorePaidMethod($paymentRequest, $payment, ...$paid);
         }
     }
