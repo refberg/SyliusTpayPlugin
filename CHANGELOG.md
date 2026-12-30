@@ -6,6 +6,8 @@ deprecated code is removed in 2.0.
 
 ## Unreleased
 
+## 0.9.2 (2026-12-30)
+
 ### Fixed
 
 - A `status` payment request created through the API with a different payment method than the one that created
