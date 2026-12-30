@@ -21,7 +21,8 @@ deprecated code is removed in 2.0.
   one was paid, the other could still be paid, and nothing was logged about it when the payment was completed.
   A Tpay error does not block the paid payment and is logged as an error.
 - The status check continues with the older open Tpay transactions of the payment when reading a newer one fails with an
-  API error. In 0.9.1 a paid older transaction waited for its notification.
+  API error. In 0.9.1 a paid older transaction waited for its notification. A connection failure or an unavailable
+  Tpay OAuth endpoint still ends the check.
 
 ## 0.9.1 (2026-12-21)
 
