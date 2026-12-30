@@ -652,6 +652,23 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
         );
     }
 
+    public function test_return_from_tpay_completes_the_payment_paid_with_the_older_transaction_when_reading_the_newer_one_fails(): void
+    {
+        [$payment, $paidTransactionId, $newerTransactionId] = $this->createPaymentWithTwoTpayTransactions('same method after a switch');
+        $this->tpay->setTransactionStatus($paidTransactionId, 'correct');
+        $this->tpay->failNextRequest(503, method: 'GET', pathPattern: '#^/transactions/' . $newerTransactionId . '$#');
+
+        $this->client->request('GET', $this->returnUrl($newerTransactionId));
+
+        self::assertTrue($this->client->getResponse()->isRedirect());
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        $details = PaymentDetails::of($payment);
+        self::assertSame($paidTransactionId, $details->getCompletedTransactionId());
+        self::assertSame('canceled', $details->getTransactionStatus($newerTransactionId));
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $this->paymentRequests(PaymentRequestInterface::ACTION_STATUS)[0]->getState());
+    }
+
     #[TestWith(['paid'])]
     #[TestWith(['correct'])]
     public function test_other_tpay_transaction_that_is_already_paid_is_not_cancelled_but_recorded_as_a_duplicate_payment(string $otherTransactionStatus): void
