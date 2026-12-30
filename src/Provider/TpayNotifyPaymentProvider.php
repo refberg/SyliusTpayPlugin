@@ -50,10 +50,10 @@ final readonly class TpayNotifyPaymentProvider implements NotifyPaymentProviderI
         try {
             $credentials = $this->credentialsResolver->resolve($paymentMethod);
             $notification = $this->notificationParser->parse($request->getContent(), $request->headers->all(), $credentials);
-        } catch (InvalidConfigurationException) {
-            throw new ServiceUnavailableHttpException(null, 'Tpay payment method is not configured.');
-        } catch (TpayTransportException) {
-            throw new ServiceUnavailableHttpException(null, 'Tpay notification certificate is unavailable.');
+        } catch (InvalidConfigurationException $exception) {
+            throw new ServiceUnavailableHttpException(null, 'Tpay payment method is not configured.', $exception);
+        } catch (TpayTransportException $exception) {
+            throw new ServiceUnavailableHttpException(null, 'Tpay notification certificate is unavailable.', $exception);
         }
 
         if (!$notification instanceof Notification) {

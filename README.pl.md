@@ -49,6 +49,9 @@ błędem HTTP 500 (`NonUniqueResultException` w Syliusie); przed 2.2.10 Sylius n
 płatności. Używaj najnowszego wydania 2.2.x lub 2.3.x: starsze wydania mają znane podatności (Composer odmawia ich
 instalacji, jeśli nie wyłączysz blokady bezpieczeństwa).
 
+Stan na 2026-12-30: Composer nie wykona też nowej instalacji na Symfony 6.4 bez wyłączenia blokady bezpieczeństwa, bo
+wydania API Platform obsługujące Symfony 6.4 mają znane podatności. Używaj Symfony 7.4 lub nowszego.
+
 API Platform 5.1 nie jest jeszcze obsługiwane: z Syliusem 2.3.5 alias API Platform
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` wskazuje klasę Syliusa, która nie implementuje tego interfejsu,
 a z Syliusem 2.3.6 dzieje się to samo, gdy `api-platform/metadata` 5.1 jest zainstalowane z `api-platform/symfony` 5.0.
@@ -417,7 +420,8 @@ sumują się do całej kwoty. Pojawiają się w szczegółach płatności przy n
   a transakcja Tpay ma jeszcze status `pending`, albo dla pozostałych transakcji Tpay płatności ze statusem `pending`,
   gdy API Tpay potwierdzi opłacenie jednej z jej transakcji.
 - Sekrety i tokeny OAuth nigdy nie trafiają do logów ani do danych payment requestów.
-  Komunikaty wyjątków zawierają tylko kody HTTP i kody błędów Tpay.
+  Komunikaty wyjątków zawierają tylko kody HTTP i kody błędów Tpay. Poprzedni wyjątek może dodać
+  błąd sieci lub JSON z adresem URL albo kod metody płatności i nazwę brakującego lub błędnego ustawienia.
 - Token OAuth jest trzymany w puli `refberg_tpay.cache` (domyślnie `cache.app`) do chwili tuż przed wygaśnięciem.
 - Ruch do Tpay przechodzi przez serwis `refberg_tpay.http_client` (alias `http_client`).
   Możesz go nadpisać, np. aby użyć proxy.
