@@ -49,6 +49,9 @@ with HTTP 500 (`NonUniqueResultException` in Sylius); before 2.2.10, Sylius does
 payment request action. Use the latest 2.2.x or 2.3.x release: older releases have known security vulnerabilities
 (Composer refuses to install them unless you disable its security blocking).
 
+As of 2026-12-30, Composer cannot make a new installation on Symfony 6.4 either, unless its security blocking is
+disabled: the API Platform releases that support Symfony 6.4 have known vulnerabilities. Use Symfony 7.4 or newer.
+
 API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,
 and with Sylius 2.3.6 the same happens when `api-platform/metadata` 5.1 is installed with `api-platform/symfony` 5.0.
@@ -420,7 +423,8 @@ notification. The payment stays `completed`, because Sylius has no state for a p
   while the Tpay transaction is still `pending`, or for the other `pending` Tpay transactions of a payment after the
   Tpay API confirmed that one of its transactions is paid.
 - Secrets and OAuth tokens are never logged or put into payment request data.
-  Exception messages contain only HTTP status codes and Tpay error codes.
+  Exception messages contain only HTTP status codes and Tpay error codes. The previous exception can add
+  the network or JSON error with the URL, or the payment method code and the name of a missing or invalid setting.
 - The OAuth token is cached in the `refberg_tpay.cache` pool (by default `cache.app`) until shortly before it expires.
 - Tpay traffic goes through the `refberg_tpay.http_client` service (an alias of `http_client`).
   You can override it, for example to use a proxy.
