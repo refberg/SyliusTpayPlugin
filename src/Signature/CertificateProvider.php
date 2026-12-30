@@ -52,8 +52,8 @@ final readonly class CertificateProvider implements CertificateProviderInterface
             $response = $this->httpClient->request('GET', $url, ['max_redirects' => 0, 'timeout' => $this->timeout]);
             $statusCode = $response->getStatusCode();
             $content = 200 === $statusCode ? $response->getContent(false) : '';
-        } catch (HttpClientExceptionInterface) {
-            throw new TpayTransportException('Could not download the Tpay notification certificate.');
+        } catch (HttpClientExceptionInterface $exception) {
+            throw new TpayTransportException('Could not download the Tpay notification certificate.', previous: $exception);
         }
 
         if (200 !== $statusCode || !str_contains($content, '-----BEGIN CERTIFICATE-----')) {

@@ -65,10 +65,10 @@ final readonly class AccessTokenProvider implements AccessTokenProviderInterface
 
             $statusCode = $response->getStatusCode();
             $data = 200 === $statusCode ? $response->toArray(false) : [];
-        } catch (TransportExceptionInterface) {
-            throw new TpayTransportException('Could not reach the Tpay OAuth endpoint.');
-        } catch (HttpClientExceptionInterface) {
-            throw new TpayTransportException('Tpay OAuth endpoint returned an unreadable response.');
+        } catch (TransportExceptionInterface $exception) {
+            throw new TpayTransportException('Could not reach the Tpay OAuth endpoint.', previous: $exception);
+        } catch (HttpClientExceptionInterface $exception) {
+            throw new TpayTransportException('Tpay OAuth endpoint returned an unreadable response.', previous: $exception);
         }
 
         if ($statusCode >= 500) {
