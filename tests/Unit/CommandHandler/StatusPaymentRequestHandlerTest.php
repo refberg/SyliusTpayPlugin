@@ -7,6 +7,9 @@ namespace Tests\Refberg\SyliusTpayPlugin\Unit\CommandHandler;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Refberg\SyliusTpayPlugin\Api\Exception\TpayApiException;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayAuthenticationException;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayException;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayTransportException;
 use Refberg\SyliusTpayPlugin\Api\Model\TpayTransaction;
 use Refberg\SyliusTpayPlugin\Api\TpayClientInterface;
 use Refberg\SyliusTpayPlugin\Command\StatusPaymentRequest;
@@ -15,6 +18,7 @@ use Refberg\SyliusTpayPlugin\Config\CredentialsResolver;
 use Refberg\SyliusTpayPlugin\Config\TpayCredentials;
 use Refberg\SyliusTpayPlugin\Payment\PaymentDetails;
 use Refberg\SyliusTpayPlugin\Payment\PaymentLockerInterface;
+use Refberg\SyliusTpayPlugin\Payment\PaymentStateApplier;
 use Refberg\SyliusTpayPlugin\Payment\PaymentStateApplierInterface;
 use Refberg\SyliusTpayPlugin\Payment\PaymentSynchronizerInterface;
 use Refberg\SyliusTpayPlugin\TpayGateway;
@@ -103,6 +107,66 @@ final class StatusPaymentRequestHandlerTest extends TestCase
         self::assertSame(PaymentRequestInterface::STATE_PROCESSING, $capture->getState());
         self::assertSame('warning', $logger->records[0]['level'] ?? null);
         self::assertSame(['payment_id' => 42, 'reason' => 'Retrieving Tpay transaction failed (HTTP 503).'], $logger->records[0]['context']);
+    }
+
+    #[TestWith([new TpayApiException('failed', 503)])]
+    #[TestWith([new TpayAuthenticationException('failed')])]
+    public function test_older_paid_transaction_completes_the_payment_when_reading_the_newest_one_fails(TpayException $exception): void
+    {
+        $method = self::tpayMethod();
+        $payment = self::payment($method, ['T1', 'T2']);
+        $otherMethod = new PaymentMethod();
+        $otherMethod->setCode('BANK_TRANSFER');
+        $payment->setMethod($otherMethod);
+        $capture = self::request($payment, $method, PaymentRequestInterface::ACTION_CAPTURE, PaymentRequestInterface::STATE_PROCESSING, 'T1');
+        $newestCapture = self::request($payment, $method, PaymentRequestInterface::ACTION_CAPTURE, PaymentRequestInterface::STATE_PROCESSING, 'T2');
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static fn (PaymentInterface $synchronized, string $transactionId): string => 'T2' === $transactionId
+            ? throw $exception
+            : (new PaymentStateApplier(new PaymentStateMachine()))->apply($synchronized, new TpayTransaction($transactionId, 'TR-' . $transactionId, TpayTransaction::STATUS_CORRECT, 1500, 'PLN', null)));
+
+        $this->invoke($statusRequest, [$capture, $newestCapture, $statusRequest], $synchronizer);
+
+        self::assertSame(PaymentInterface::STATE_COMPLETED, $payment->getState());
+        self::assertSame('T1', PaymentDetails::of($payment)->getCompletedTransactionId());
+        self::assertSame($method, $payment->getMethod());
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $capture->getState());
+        self::assertSame(PaymentRequestInterface::STATE_PROCESSING, $newestCapture->getState());
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $statusRequest->getState());
+        self::assertSame(['error' => 'failed'], $statusRequest->getResponseData());
+    }
+
+    /**
+     * @param list<string> $expectedChecks
+     */
+    #[TestWith([new TpayApiException('T3 failed', 503), ['T3', 'T2', 'T1'], 'T3 failed'])]
+    #[TestWith([new TpayTransportException('unreachable'), ['T3'], 'unreachable'])]
+    public function test_only_an_unreachable_tpay_stops_the_check_and_the_first_error_is_reported(TpayException $exception, array $expectedChecks, string $expectedReason): void
+    {
+        $method = self::tpayMethod();
+        $payment = self::payment($method, ['T1', 'T2', 'T3']);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $checked = [];
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static function (PaymentInterface $synchronized, string $transactionId) use (&$checked, $exception): string {
+            $checked[] = $transactionId;
+
+            throw 'T3' === $transactionId ? $exception : new TpayApiException($transactionId . ' failed', 404);
+        });
+        $logger = new MemoryLogger();
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, $logger);
+
+        self::assertSame($expectedChecks, $checked);
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $statusRequest->getState());
+        self::assertSame(['error' => $expectedReason], $statusRequest->getResponseData());
+        self::assertSame([[
+            'level' => 'warning',
+            'message' => 'Could not check Tpay transaction status.',
+            'context' => ['payment_id' => 42, 'reason' => $expectedReason],
+        ]], $logger->records);
+        self::assertSame(PaymentInterface::STATE_NEW, $payment->getState());
     }
 
     public function test_paid_method_is_restored_when_reading_an_older_transaction_fails(): void

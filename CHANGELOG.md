@@ -20,6 +20,8 @@ deprecated code is removed in 2.0.
   the API, or after a payment method switch when the cancellation of the old transaction failed, which was logged) and
   one was paid, the other could still be paid, and nothing was logged about it when the payment was completed.
   A Tpay error does not block the paid payment and is logged as an error.
+- The status check continues with the older open Tpay transactions of the payment when reading a newer one fails with an
+  API error. In 0.9.1 a paid older transaction waited for its notification.
 
 ## 0.9.1 (2026-12-21)
 

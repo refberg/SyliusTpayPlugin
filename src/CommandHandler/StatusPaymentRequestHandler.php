@@ -7,6 +7,7 @@ namespace Refberg\SyliusTpayPlugin\CommandHandler;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Refberg\SyliusTpayPlugin\Api\Exception\TpayException;
+use Refberg\SyliusTpayPlugin\Api\Exception\TpayTransportException;
 use Refberg\SyliusTpayPlugin\Api\TpayClientInterface;
 use Refberg\SyliusTpayPlugin\Command\StatusPaymentRequest;
 use Refberg\SyliusTpayPlugin\Config\CredentialsResolverInterface;
@@ -59,6 +60,7 @@ final readonly class StatusPaymentRequestHandler
         $paymentRequest = $this->paymentRequestProvider->provide($command);
         $payment = self::corePayment($paymentRequest);
         $paid = null;
+        $firstError = null;
 
         try {
             $method = $paymentRequest->getMethod();
@@ -80,11 +82,23 @@ final readonly class StatusPaymentRequestHandler
 
                     continue;
                 }
-                if (PaymentStateApplierInterface::RESULT_COMPLETED === $this->synchronizer->synchronize($payment, $transactionId, $transactionCredentials)) {
-                    $paid = [$transactionMethod, $transactionId];
+
+                try {
+                    if (PaymentStateApplierInterface::RESULT_COMPLETED === $this->synchronizer->synchronize($payment, $transactionId, $transactionCredentials)) {
+                        $paid = [$transactionMethod, $transactionId];
+                    }
+                } catch (TpayException $exception) {
+                    $firstError ??= $exception;
+                    // Every further timeout would keep the payment locked longer.
+                    if ($exception instanceof TpayTransportException) {
+                        break;
+                    }
                 }
             }
             $this->closeCaptureRequests($this->paymentRequestRepository, $payment);
+            if ($firstError instanceof TpayException) {
+                throw $firstError;
+            }
         } catch (TpayException|InvalidConfigurationException $exception) {
             $this->logger->warning('Could not check Tpay transaction status.', [
                 'payment_id' => $payment->getId(),
